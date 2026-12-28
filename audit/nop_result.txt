@@ -1,12 +1,12 @@
 scenario: nop
 patch: none (nop baseline)
 pytest_exit: 1
-elapsed_s: 0.294
+elapsed_s: 0.275
 expected: fail
 result: PASS
 --- test runner tail ---
-  File "/tmp/harbor16998_9mk3ke02/repo/tests/test_outputs.py", line 566, in test_end_to_end_reversed_rooms_and_concurrent_recovery
+  File "/tmp/harbor16998_dpj_zs27/repo/tests/test_outputs.py", line 566, in test_end_to_end_reversed_rooms_and_concurrent_recovery
     assert summary["recovered"] is True
            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 AssertionError
-31 failed, 9 passed in 0.23s
+31 failed, 9 passed in 0.22s

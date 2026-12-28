@@ -1,41 +1,41 @@
 {
   "ingest_4268_rows": {
-    "median_ms": 4.908,
-    "p95_ms": 7.803,
-    "max_ms": 7.885,
+    "median_ms": 5.208,
+    "p95_ms": 7.357,
+    "max_ms": 8.237,
     "runs": 20
   },
   "replay_4268_rows_idempotent": {
-    "median_ms": 3.541,
-    "p95_ms": 3.716,
-    "max_ms": 4.264,
+    "median_ms": 3.721,
+    "p95_ms": 4.888,
+    "max_ms": 6.112,
     "runs": 20
   },
   "route_60_rooms": {
-    "median_ms": 0.167,
-    "p95_ms": 0.229,
-    "max_ms": 0.282,
+    "median_ms": 0.17,
+    "p95_ms": 0.198,
+    "max_ms": 0.242,
     "runs": 20
   },
   "concurrent_route_60_rooms": {
-    "median_ms": 12.474,
-    "p95_ms": 13.221,
-    "max_ms": 13.489,
+    "median_ms": 11.662,
+    "p95_ms": 12.58,
+    "max_ms": 13.467,
     "runs": 10
   },
   "concurrent_vote_64_clients": {
-    "median_ms": 12.952,
-    "p95_ms": 15.245,
-    "max_ms": 16.657,
+    "median_ms": 11.834,
+    "p95_ms": 12.92,
+    "max_ms": 14.019,
     "runs": 10
   },
   "end_to_end_recovery": {
-    "median_ms": 15.235,
-    "p95_ms": 16.654,
-    "max_ms": 20.543,
+    "median_ms": 15.665,
+    "p95_ms": 20.032,
+    "max_ms": 20.736,
     "runs": 20
   },
-  "ingest_rows_per_s_median": 869578,
+  "ingest_rows_per_s_median": 819583,
   "ceilings": {
     "ingest_4268_rows_ms": 1000,
     "route_60_rooms_ms": 500,

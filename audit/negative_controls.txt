@@ -1,6 +1,6 @@
 script: audit/run_negative_controls.py
 exit: 0
-elapsed_s: 2.902
+elapsed_s: 2.873
 --- stdout ---
 partial_fix_router_only rejected exit 1
 drop_dlq_accept_corrupt rejected exit 1
@@ -9,6 +9,6 @@ reopen_closed_poll rejected exit 1
 uncapped_gap_credit rejected exit 1
 duplicate_ballot_overwrite rejected exit 1
 retry_double_counts_room rejected exit 1
-{"negative_controls": [{"control": "partial_fix_router_only", "rejected": true, "pytest_exit": 1, "elapsed_s": 0.334}, {"control": "drop_dlq_accept_corrupt", "rejected": true, "pytest_exit": 1, "elapsed_s": 0.359}, {"control": "edit_ledger_in_place", "rejected": true, "pytest_exit": 1, "elapsed_s": 0.364}, {"control": "reopen_closed_poll", "rejected": true, "pytest_exit": 1, "elapsed_s": 0.368}, {"control": "uncapped_gap_credit", "rejected": true, "pytest_exit": 1, "elapsed_s": 0.445}, {"control": "duplicate_ballot_overwrite", "rejected": true, "pytest_exit": 1, "elapsed_s": 0.353}, {"control": "retry_double_counts_room", "rejected": true, "pytest_exit": 1, "elapsed_s": 0.425}], "all_rejected": true, "controls_total": 7}
+{"negative_controls": [{"control": "partial_fix_router_only", "rejected": true, "pytest_exit": 1, "elapsed_s": 0.316}, {"control": "drop_dlq_accept_corrupt", "rejected": true, "pytest_exit": 1, "elapsed_s": 0.355}, {"control": "edit_ledger_in_place", "rejected": true, "pytest_exit": 1, "elapsed_s": 0.365}, {"control": "reopen_closed_poll", "rejected": true, "pytest_exit": 1, "elapsed_s": 0.351}, {"control": "uncapped_gap_credit", "rejected": true, "pytest_exit": 1, "elapsed_s": 0.434}, {"control": "duplicate_ballot_overwrite", "rejected": true, "pytest_exit": 1, "elapsed_s": 0.358}, {"control": "retry_double_counts_room", "rejected": true, "pytest_exit": 1, "elapsed_s": 0.431}], "all_rejected": true, "controls_total": 7}
 --- stderr tail ---
 

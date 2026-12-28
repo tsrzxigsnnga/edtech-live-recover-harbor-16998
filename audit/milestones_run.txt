@@ -1,6 +1,6 @@
 script: audit/verify_milestones.py
 exit: 0
-elapsed_s: 0.479
+elapsed_s: 0.465
 --- stdout ---
 M1 replay pass rooms_joined 30 lag 268 recovered False
 M2 replay pass rooms_joined 60 lag 268 recovered False
