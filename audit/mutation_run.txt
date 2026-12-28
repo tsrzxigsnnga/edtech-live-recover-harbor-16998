@@ -1,6 +1,6 @@
 script: audit/run_mutants.py
 exit: 0
-elapsed_s: 10.712
+elapsed_s: 12.748
 --- stdout ---
 router_max_load killed
 router_all_down_200 killed

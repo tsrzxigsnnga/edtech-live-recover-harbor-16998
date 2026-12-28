@@ -1,6 +1,6 @@
 script: audit/scan_compliance.py
 exit: 0
-elapsed_s: 0.058
+elapsed_s: 0.064
 --- stdout ---
 compliance scan over: requirements.txt, Dockerfile, docker-compose.yml, task.yaml
 declared dependencies: 4

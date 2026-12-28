@@ -192,3 +192,29 @@ def test_perf_bounds_ingest_and_routing():
         router.join(room["room_id"], room["home_shard"])
     route_s = time.perf_counter() - start
     assert route_s < 0.5, "60 room joins must stay under 0.5s in process"
+
+
+def test_end_to_end_lecture_recovery_summary():
+    from app.service import recover_lecture_session
+    summary = recover_lecture_session(generate_dataset())
+    assert summary["recovered"] is True
+    assert summary["rooms_joined"] == 60
+    assert summary["rooms_500"] == 0
+    assert summary["peak_shard_placement"] <= 28
+    assert summary["gap_credits"] == 72
+    assert summary["ledger_hash_unchanged"] is True
+
+
+def test_end_to_end_recovery_is_repeatable():
+    from app.service import recover_lecture_session
+    first = recover_lecture_session(generate_dataset())
+    second = recover_lecture_session(generate_dataset())
+    assert first == second
+
+
+def test_end_to_end_credit_seconds_match_gap_caps():
+    from app.service import recover_lecture_session
+    summary = recover_lecture_session(generate_dataset())
+    # Each of 36 lectures has gaps of 90 s and 120 s, credited 90 plus 90.
+    assert summary["gap_credit_seconds"] == 36 * 180
+    assert summary["recordings_stitched"] == 36

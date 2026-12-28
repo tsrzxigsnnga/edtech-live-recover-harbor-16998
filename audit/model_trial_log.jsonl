@@ -1,2 +1,2 @@
-{"detail": "exit 0", "duration_ms": 24.8, "network": "none", "ok": true, "step": "apply_solve_sh", "tests_mounted": false, "tokens": 0, "ts": "2026-12-28T17:42:33.710463+00:00"}
-{"detail": "smoke ok rooms=60 accepted=4000 dlq=28 lag=0", "duration_ms": 48.7, "network": "none", "ok": true, "step": "behavior_smoke", "tests_mounted": false, "tokens": 0, "ts": "2026-12-28T17:42:33.759139+00:00"}
+{"detail": "exit 0", "duration_ms": 24.5, "network": "none", "ok": true, "step": "apply_solve_sh", "tests_mounted": false, "tokens": 0, "ts": "2026-12-28T17:46:49.980776+00:00"}
+{"detail": "smoke ok rooms=60 accepted=4000 dlq=28 lag=0", "duration_ms": 49.8, "network": "none", "ok": true, "step": "behavior_smoke", "tests_mounted": false, "tokens": 0, "ts": "2026-12-28T17:46:50.030621+00:00"}

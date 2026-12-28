@@ -1,0 +1,7 @@
+script: audit/perf_bench.py
+exit: 0
+elapsed_s: 0.489
+--- stdout ---
+{"ingest_4268_rows": {"median_ms": 3.66, "p95_ms": 5.438, "max_ms": 5.96, "runs": 20}, "route_60_rooms": {"median_ms": 0.115, "p95_ms": 0.175, "max_ms": 0.177, "runs": 20}, "end_to_end_recovery": {"median_ms": 12.394, "p95_ms": 18.14, "max_ms": 20.496, "runs": 20}, "ingest_rows_per_s_median": 1166160, "ceilings": {"ingest_4268_rows_ms": 1000, "route_60_rooms_ms": 500}, "within_ceilings": true}
+--- stderr tail ---
+

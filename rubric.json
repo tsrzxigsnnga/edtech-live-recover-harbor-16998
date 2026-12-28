@@ -1,0 +1,15 @@
+{
+  "total_points": 100,
+  "criteria": [
+    {"id": "routing", "points": 25, "invariant": "60 rooms join HTTP 200, zero 500, deterministic balanced placement, 404 unknown, 503 all down",
+     "tests": ["test_all_60_rooms_join_with_zero_500", "test_redirect_cycle_recovers_to_healthy_shard", "test_room_placement_is_deterministic_and_balanced"]},
+    {"id": "ingestion", "points": 25, "invariant": "4000 accepted once, 240 duplicates dropped, 28 DLQ rows with reasons, lag 0, idempotent reingest, boundary durations",
+     "tests": ["test_heartbeat_storm_dedups_and_quarantines", "test_heartbeat_reingest_is_idempotent", "test_heartbeat_validation_boundaries"]},
+    {"id": "poll_monotonicity", "points": 20, "invariant": "16 unique ballots, first ballot wins, monotonic close, duplicate and post close and reopen return 409",
+     "tests": ["test_poll_monotonic_close_and_unique_ballots", "test_poll_first_ballot_wins_and_unknown_option_rejected"]},
+    {"id": "stitch_ledger", "points": 20, "invariant": "36 contiguous timelines, append only credits capped at 90 s, ledger hash unchanged, overlap merge",
+     "tests": ["test_recording_stitch_gap_free_and_ledger_immutable", "test_gap_credit_capped_at_90_seconds", "test_stitch_merges_overlaps_and_sorts"]},
+    {"id": "integration_repro", "points": 10, "invariant": "end to end recovery summary recovered true and repeatable, deterministic seed hash, perf ceilings, integrity checks",
+     "tests": ["test_end_to_end_lecture_recovery_summary", "test_seed_dataset_is_deterministic", "test_perf_bounds_ingest_and_routing"]}
+  ]
+}

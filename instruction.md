@@ -52,3 +52,11 @@ environment/seed_live_rooms.py generates the full synthetic dataset.
 environment/failover_dump.jsonl holds the 4268 heartbeat rows from the
 reconnect storm. Identifiers are synthetic. There is no real student
 data, no credential, and no production endpoint anywhere in the task.
+
+## Grading rubric
+
+rubric.json weights routing 25, ingestion 25, poll monotonicity 20,
+stitch and ledger integrity 20, and integration plus reproducibility
+10. environment/app/service.py runs one full recovery pass across all
+four modules; its summary must report recovered true. Design rationale
+and failure modes beyond the seed dataset are in docs/DESIGN.md.

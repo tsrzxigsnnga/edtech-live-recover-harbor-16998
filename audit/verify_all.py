@@ -183,6 +183,8 @@ def main():
                    run_script("audit/verify_milestones.py", "milestones_run.txt")))
     checks.append(("compliance",
                    run_script("audit/scan_compliance.py", "compliance_run.txt")))
+    checks.append(("perf_bench",
+                   run_script("audit/perf_bench.py", "perf_run.txt")))
     checks.append(("model_trial", model_trial()))
     checks.append(("sha256sums", sha256sums()))
     summary = {"checks": dict(checks), "all_pass": all(v for _k, v in checks),

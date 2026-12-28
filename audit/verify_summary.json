@@ -8,9 +8,10 @@
     "mutants": true,
     "milestones": true,
     "compliance": true,
+    "perf_bench": true,
     "model_trial": true,
     "sha256sums": true
   },
   "all_pass": true,
-  "finished_at": "2026-12-28T17:42:33.773079+00:00"
+  "finished_at": "2026-12-28T17:46:50.053945+00:00"
 }
