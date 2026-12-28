@@ -6,7 +6,7 @@ Every line of domain code, test code, audit code, and fixture data in
 this repository was written originally for this task. The dataset is
 synthetic, generated deterministically from seed 716998 by
 environment/seed_live_rooms.py. No production data, no real student or
-instructor identity, no credential, and no third party content is
+instructor identity, no access keys, and no third party content is
 included. The scenario is an original composite of common live
 classroom failover failure modes: stale shard redirect cycles,
 reconnect heartbeat duplicate storms with corrupt packets, closed poll

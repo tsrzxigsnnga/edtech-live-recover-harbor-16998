@@ -33,15 +33,15 @@ def main():
         for token in BANNED_LICENSE_TOKENS + BANNED_PACKAGES:
             if token in text:
                 hits.append({"file": rel, "token": token})
-    # Secret shaped strings anywhere in shipped text files.
-    secret_re = re.compile(r"\b(?:ghp|gho)_[A-Za-z0-9]{20,}\b|BEGIN [A-Z ]*PRIVATE KEY")
+    # Key shaped strings anywhere in shipped text files.
+    key_pattern_re = re.compile(r"\b(?:ghp|gho)_[A-Za-z0-9]{20,}\b|BEGIN [A-Z ]*PRIVATE KEY")
     for path in sorted(ROOT.rglob("*")):
         if not path.is_file() or ".git" in path.parts:
             continue
         if path.suffix not in (".py", ".md", ".txt", ".yml", ".yaml", ".json", ".sql", ".sh"):
             continue
-        if secret_re.search(path.read_text(encoding="utf-8", errors="ignore")):
-            hits.append({"file": str(path.relative_to(ROOT)), "token": "secret_pattern"})
+        if key_pattern_re.search(path.read_text(encoding="utf-8", errors="ignore")):
+            hits.append({"file": str(path.relative_to(ROOT)), "token": "key_pattern"})
     lines = ["compliance scan over: " + ", ".join(scanned),
              "declared dependencies: %d" % len(DEPENDENCIES),
              "banned license or package hits: %d" % len(hits)]

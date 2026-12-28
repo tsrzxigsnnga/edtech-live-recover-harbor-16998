@@ -1,9 +1,9 @@
 scenario: alt_impl
 patch: solution/alt_impl.patch
 pytest_exit: 0
-elapsed_s: 0.520
+elapsed_s: 0.897
 expected: pass
 result: PASS
 --- pytest tail ---
-......................                                                   [100%]
-22 passed in 0.28s
+........................................                                 [100%]
+40 passed in 0.67s

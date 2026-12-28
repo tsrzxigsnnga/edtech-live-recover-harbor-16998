@@ -1,163 +1,249 @@
 {
-  "mutants_total": 26,
-  "killed": 26,
-  "kill_rate": 1.0,
+  "mutants_total": 40,
+  "detected": 40,
+  "caught": 40,
+  "detection_rate": 1.0,
+  "elapsed_s": 31.506,
   "results": [
     {
       "mutant": "router_max_load",
-      "killed": true,
+      "detected": true,
       "pytest_exit": 1,
-      "elapsed_s": 0.47
+      "elapsed_s": 0.757
     },
     {
       "mutant": "router_all_down_200",
-      "killed": true,
+      "detected": true,
       "pytest_exit": 1,
-      "elapsed_s": 0.474
+      "elapsed_s": 0.796
     },
     {
       "mutant": "router_no_load_increment",
-      "killed": true,
+      "detected": true,
       "pytest_exit": 1,
-      "elapsed_s": 0.472
+      "elapsed_s": 0.835
     },
     {
       "mutant": "router_recovered_false",
-      "killed": true,
+      "detected": true,
       "pytest_exit": 1,
-      "elapsed_s": 0.481
+      "elapsed_s": 0.815
     },
     {
       "mutant": "router_unknown_200",
-      "killed": true,
+      "detected": true,
       "pytest_exit": 1,
-      "elapsed_s": 0.47
+      "elapsed_s": 0.755
     },
     {
       "mutant": "router_place_on_unhealthy",
-      "killed": true,
+      "detected": true,
       "pytest_exit": 1,
-      "elapsed_s": 0.472
+      "elapsed_s": 0.827
+    },
+    {
+      "mutant": "router_retry_double_place",
+      "detected": true,
+      "pytest_exit": 1,
+      "elapsed_s": 0.765
+    },
+    {
+      "mutant": "router_failed_join_cached",
+      "detected": true,
+      "pytest_exit": 1,
+      "elapsed_s": 0.779
+    },
+    {
+      "mutant": "router_malformed_room_accepted",
+      "detected": true,
+      "pytest_exit": 1,
+      "elapsed_s": 0.746
     },
     {
       "mutant": "hb_negative_accepted",
-      "killed": true,
+      "detected": true,
       "pytest_exit": 1,
-      "elapsed_s": 0.453
+      "elapsed_s": 0.737
     },
     {
       "mutant": "hb_oversize_accepted",
-      "killed": true,
+      "detected": true,
       "pytest_exit": 1,
-      "elapsed_s": 0.453
+      "elapsed_s": 0.754
     },
     {
       "mutant": "hb_no_dedup",
-      "killed": true,
+      "detected": true,
       "pytest_exit": 1,
-      "elapsed_s": 0.475
+      "elapsed_s": 0.74
     },
     {
       "mutant": "hb_lag_nonzero",
-      "killed": true,
+      "detected": true,
       "pytest_exit": 1,
-      "elapsed_s": 0.479
+      "elapsed_s": 0.767
     },
     {
-      "mutant": "hb_dlq_not_recorded",
-      "killed": true,
+      "mutant": "hb_dlq_not_committed",
+      "detected": true,
       "pytest_exit": 1,
-      "elapsed_s": 0.469
+      "elapsed_s": 0.747
     },
     {
       "mutant": "hb_missing_field_accepted",
-      "killed": true,
+      "detected": true,
       "pytest_exit": 1,
-      "elapsed_s": 0.456
+      "elapsed_s": 0.741
     },
     {
       "mutant": "hb_duplicate_count_zero",
-      "killed": true,
+      "detected": true,
       "pytest_exit": 1,
-      "elapsed_s": 0.463
+      "elapsed_s": 0.818
+    },
+    {
+      "mutant": "hb_bool_duration_accepted",
+      "detected": true,
+      "pytest_exit": 1,
+      "elapsed_s": 0.755
+    },
+    {
+      "mutant": "hb_negative_interval_accepted",
+      "detected": true,
+      "pytest_exit": 1,
+      "elapsed_s": 0.756
+    },
+    {
+      "mutant": "hb_dlq_retry_duplicated",
+      "detected": true,
+      "pytest_exit": 1,
+      "elapsed_s": 0.783
+    },
+    {
+      "mutant": "hb_partial_commit_on_stream_failure",
+      "detected": true,
+      "pytest_exit": 1,
+      "elapsed_s": 0.799
     },
     {
       "mutant": "poll_duplicate_allowed",
-      "killed": true,
+      "detected": true,
       "pytest_exit": 1,
-      "elapsed_s": 0.495
+      "elapsed_s": 0.7
     },
     {
       "mutant": "poll_closed_vote_allowed",
-      "killed": true,
+      "detected": true,
       "pytest_exit": 1,
-      "elapsed_s": 0.462
+      "elapsed_s": 0.711
     },
     {
       "mutant": "poll_reopen_allowed",
-      "killed": true,
+      "detected": true,
       "pytest_exit": 1,
-      "elapsed_s": 0.45
+      "elapsed_s": 0.712
     },
     {
       "mutant": "poll_unknown_option_allowed",
-      "killed": true,
+      "detected": true,
       "pytest_exit": 1,
-      "elapsed_s": 0.452
+      "elapsed_s": 0.739
     },
     {
       "mutant": "poll_close_noop",
-      "killed": true,
+      "detected": true,
       "pytest_exit": 1,
-      "elapsed_s": 0.462
+      "elapsed_s": 0.73
     },
     {
       "mutant": "poll_tally_off_by_one",
-      "killed": true,
+      "detected": true,
       "pytest_exit": 1,
-      "elapsed_s": 0.476
+      "elapsed_s": 0.793
+    },
+    {
+      "mutant": "poll_same_choice_retry_conflict",
+      "detected": true,
+      "pytest_exit": 1,
+      "elapsed_s": 0.76
+    },
+    {
+      "mutant": "poll_create_retry_conflict",
+      "detected": true,
+      "pytest_exit": 1,
+      "elapsed_s": 0.738
+    },
+    {
+      "mutant": "poll_invalid_options_accepted",
+      "detected": true,
+      "pytest_exit": 1,
+      "elapsed_s": 0.739
+    },
+    {
+      "mutant": "poll_tally_unknown_200",
+      "detected": true,
+      "pytest_exit": 1,
+      "elapsed_s": 0.741
     },
     {
       "mutant": "stitch_credit_uncapped",
-      "killed": true,
+      "detected": true,
       "pytest_exit": 1,
-      "elapsed_s": 0.464
+      "elapsed_s": 0.779
     },
     {
-      "mutant": "stitch_no_gap_segment",
-      "killed": true,
+      "mutant": "stitch_gap_segment_mislabeled",
+      "detected": true,
       "pytest_exit": 1,
-      "elapsed_s": 0.453
+      "elapsed_s": 0.761
     },
     {
       "mutant": "stitch_unsorted",
-      "killed": true,
+      "detected": true,
       "pytest_exit": 1,
-      "elapsed_s": 0.459
+      "elapsed_s": 0.777
     },
     {
       "mutant": "stitch_no_overlap_merge",
-      "killed": true,
+      "detected": true,
       "pytest_exit": 1,
-      "elapsed_s": 0.453
+      "elapsed_s": 0.777
     },
     {
       "mutant": "stitch_ledger_mutated",
-      "killed": true,
+      "detected": true,
       "pytest_exit": 1,
-      "elapsed_s": 0.467
+      "elapsed_s": 0.799
     },
     {
-      "mutant": "stitch_gap_not_recorded",
-      "killed": true,
+      "mutant": "stitch_gaps_not_reported",
+      "detected": true,
       "pytest_exit": 1,
-      "elapsed_s": 0.464
+      "elapsed_s": 0.777
     },
     {
       "mutant": "stitch_credit_zero",
-      "killed": true,
+      "detected": true,
       "pytest_exit": 1,
-      "elapsed_s": 0.467
+      "elapsed_s": 0.786
+    },
+    {
+      "mutant": "stitch_invalid_chapter_accepted",
+      "detected": true,
+      "pytest_exit": 1,
+      "elapsed_s": 0.746
+    },
+    {
+      "mutant": "stitch_negative_start_accepted",
+      "detected": true,
+      "pytest_exit": 1,
+      "elapsed_s": 0.785
+    },
+    {
+      "mutant": "stitch_credit_gap_bounds_wrong",
+      "detected": true,
+      "pytest_exit": 1,
+      "elapsed_s": 0.777
     }
   ]
 }

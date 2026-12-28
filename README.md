@@ -14,7 +14,9 @@ holds the broken baseline, schema, and seeded data. solution/ holds
 solve.sh plus reference and alternative patches. tests/ holds behavior
 and anti cheat suites. milestones/ and checkpoints/ hold the M1 to M4
 dependency graph, trace, and replayable checkpoints. audit/ holds the
-verification harness and measured logs.
+verification harness and measured logs: 40 behavior and integrity
+tests, 40 detected mutants, 7 rejected negative controls, stepwise
+M1 to M4 checkpoint replay, and an 8 step isolated trial log.
 
 Verify locally with no Docker and no network beyond package install:
 

@@ -22,6 +22,15 @@ behavior bounds, not by matching a reference diff:
    credits capped at 90 seconds per gap. The attendance_ledger rows
    are never mutated, so their SHA-256 hash is unchanged.
 
+5. Concurrency, retry, and rollback: concurrent joins, heartbeat
+   batches, and ballots must keep every bound above. Retrying a join,
+   a committed heartbeat batch, the identical ballot, a poll create
+   with identical options, or a poll close is an idempotent no op.
+   A heartbeat stream that fails midway commits nothing, a rejected
+   poll create or ballot records nothing, a failed join consumes no
+   load, and a malformed recording chapter raises ValueError with
+   both inputs left intact for a corrected retry.
+
 Memory cap for the containerized run is 1.5 GB and 2 vCPU. The dataset
 is synthetic and deterministic with seed 716998. No network access is
 needed or permitted during solving.
@@ -51,12 +60,16 @@ attendance_gap_credits table capped at 90 seconds per row.
 environment/seed_live_rooms.py generates the full synthetic dataset.
 environment/failover_dump.jsonl holds the 4268 heartbeat rows from the
 reconnect storm. Identifiers are synthetic. There is no real student
-data, no credential, and no production endpoint anywhere in the task.
+data, no access keys, and no production endpoint anywhere in the task.
 
 ## Grading rubric
 
 rubric.json weights routing 25, ingestion 25, poll monotonicity 20,
 stitch and ledger integrity 20, and integration plus reproducibility
 10. environment/app/service.py runs one full recovery pass across all
-four modules; its summary must report recovered true. Design rationale
-and failure modes beyond the seed dataset are in docs/DESIGN.md.
+four modules; its summary must report recovered true. Design rationale,
+the reference versus alternative architecture split, and failure
+modes beyond the seed dataset are in docs/DESIGN.md. Milestone
+checkpoints replay step by step: apply checkpoints/m2/patch.diff,
+then m3, then m4, running audit/milestone_probe.py after each step
+and comparing with the recorded expected state.

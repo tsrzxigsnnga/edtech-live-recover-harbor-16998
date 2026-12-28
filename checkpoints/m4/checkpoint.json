@@ -1,8 +1,40 @@
 {
+  "expected_state": {
+    "duplicate_vote_status": 409,
+    "end_to_end_recovered": true,
+    "gap_credit_seconds": 6480,
+    "gap_credits": 72,
+    "heartbeats_accepted": 4000,
+    "heartbeats_dlq": 28,
+    "heartbeats_duplicates": 240,
+    "ingest_lag": 0,
+    "late_vote_status": 409,
+    "ledger_hash_unchanged": true,
+    "peak_shard_placement": 24,
+    "poll_state": "CLOSED",
+    "poll_voters": 16,
+    "reingest_accepted": 0,
+    "reopen_status": 409,
+    "rooms_500": 0,
+    "rooms_503": 0,
+    "rooms_joined": 60,
+    "timelines_contiguous": true
+  },
   "milestone": "M4",
   "module_sha256": {
-    "quiz_poll_broker.py": "a8b66a14afa82839508f02a0c644bcffb961332262e19d951734f8e425b09fe3",
-    "recording_stitcher.py": "bb4b9aa5185fc306a92b594be5bbe7a00aee15a5678afb5ee5d13fb2518398f9"
+    "__init__.py": "eca928a46d7656e7482249c8d99c72cdc9bea841d4898902cad38706ac6f55c8",
+    "heartbeat_ingestor.py": "aa0443998ac5dfa91be7bcb83bbae9b8deeb9aa58ca73c24b559edd77b8f24b9",
+    "quiz_poll_broker.py": "f19ae8c91b0e9b44ed9b348959c0d4e88f32c30a9009968c570abede54342da7",
+    "recording_stitcher.py": "a04a4d1c01929b1af8d563db45c51f736498b2e671d38fde93744fa52127170d",
+    "room_router.py": "ece77c1d807aa5950b5de1b5429cb35e5ec8d963753528832cb90503cfb84271",
+    "service.py": "b783a3a9f0cead424626c5857a74b96c337da5670f15a1fcdaf0dc9a5f923564"
   },
-  "note": "Poll broker and stitcher recovered: monotonic close, append only credits."
+  "patch_file": "checkpoints/m4/patch.diff",
+  "patch_sha256": "9399e0f2062b1e736efd0d00bada1ec65c80029765653e20cf142e6cd0c48907",
+  "patched_files": [
+    "environment/app/quiz_poll_broker.py",
+    "environment/app/recording_stitcher.py"
+  ],
+  "probe": "audit/milestone_probe.py",
+  "title": "Monotonic poll lock plus stitch and gap credits"
 }

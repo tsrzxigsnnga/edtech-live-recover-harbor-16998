@@ -1,10 +1,37 @@
 {
+  "expected_state": {
+    "duplicate_vote_status": 200,
+    "end_to_end_recovered": false,
+    "gap_credit_seconds": 7560,
+    "gap_credits": 72,
+    "heartbeats_accepted": 4268,
+    "heartbeats_dlq": 0,
+    "heartbeats_duplicates": 240,
+    "ingest_lag": 268,
+    "late_vote_status": 200,
+    "ledger_hash_unchanged": false,
+    "peak_shard_placement": 15,
+    "poll_state": "OPEN",
+    "poll_voters": 18,
+    "reingest_accepted": 4000,
+    "reopen_status": 200,
+    "rooms_500": 30,
+    "rooms_503": 0,
+    "rooms_joined": 30,
+    "timelines_contiguous": false
+  },
   "milestone": "M1",
   "module_sha256": {
+    "__init__.py": "eca928a46d7656e7482249c8d99c72cdc9bea841d4898902cad38706ac6f55c8",
     "heartbeat_ingestor.py": "bf7d2d0cf060a050c968ce6ca494c25ef13017ce521470bc01563f9ac7d650f7",
     "quiz_poll_broker.py": "c63d9802ea562650b48d2def01e60376d99c2df2d9457d1cfe659f1727004e48",
     "recording_stitcher.py": "3f1dc4b3539e1f6b123d64001ec98e5a112e8698e34835b55853c67255dbd7a7",
-    "room_router.py": "0a4019b27e3996c5897d4d21c26a4c504cc2ed7afea96d5075e1dabaaeab9831"
+    "room_router.py": "0a4019b27e3996c5897d4d21c26a4c504cc2ed7afea96d5075e1dabaaeab9831",
+    "service.py": "b783a3a9f0cead424626c5857a74b96c337da5670f15a1fcdaf0dc9a5f923564"
   },
-  "note": "Baseline modules as shipped. Behavior suite must fail here."
+  "patch_file": null,
+  "patch_sha256": null,
+  "patched_files": [],
+  "probe": "audit/milestone_probe.py",
+  "title": "Broken failover baseline and seeded dataset"
 }

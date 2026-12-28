@@ -12,7 +12,7 @@ CREATE TABLE media_shards (
 CREATE TABLE attendance_heartbeats (
     session_id   TEXT NOT NULL,
     student_id   TEXT NOT NULL,
-    interval_idx INTEGER NOT NULL,
+    interval_idx INTEGER NOT NULL CHECK (interval_idx >= 0),
     duration_s   INTEGER NOT NULL CHECK (duration_s >= 0 AND duration_s <= 3600),
     PRIMARY KEY (session_id, student_id, interval_idx)
 );
@@ -21,6 +21,9 @@ CREATE TABLE heartbeat_dlq (
     id          BIGSERIAL PRIMARY KEY,
     payload     JSONB NOT NULL,
     reason      TEXT NOT NULL,
+    -- One quarantine row per corrupt payload and reason, so a
+    -- replayed batch never quarantines the same packet twice.
+    dedup_key   TEXT NOT NULL UNIQUE,
     quarantined_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 

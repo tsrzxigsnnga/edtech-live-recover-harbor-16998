@@ -1,8 +1,11 @@
-"""Negative controls: partial or cheating fixes must be rejected.
+"""Negative controls: partial or shortcut fixes must be rejected.
 
 Each control starts from the reference fixed tree, then breaks one
-recovery invariant the way a shortcut submission might. The behavior
-suite must fail for every control.
+recovery invariant the way a shortcut submission might: fixing only
+the router, dropping DLQ quarantine, editing the ledger in place,
+reopening a closed poll, uncapping gap credits, letting a changed
+ballot overwrite the first, or double placing a retried room join.
+The behavior suite must fail for every control.
 """
 
 import json
@@ -25,18 +28,25 @@ CONTROLS = [
       "ledger.append({\"lecture_id\": lecture_id, \"kind\": \"gap_patch\"})")),
     ("reopen_closed_poll",
      "environment/app/quiz_poll_broker.py",
-     ("if poll[\"state\"] == \"CLOSED\":\n            return {\"status\": 409, \"poll_id\": poll_id, \"reason\": \"monotonic_close\"}",
-      "if poll[\"state\"] == \"CLOSED\":\n            poll[\"state\"] = \"OPEN\"\n            return {\"status\": 200, \"poll_id\": poll_id, \"state\": \"OPEN\"}" )),
+     ("if poll[\"state\"] == \"CLOSED\":\n                return {\"status\": 409, \"poll_id\": poll_id,\n                        \"reason\": \"monotonic_close\"}",
+      "if poll[\"state\"] == \"CLOSED\":\n                poll[\"state\"] = \"OPEN\"\n                return {\"status\": 200, \"poll_id\": poll_id, \"state\": \"OPEN\"}")),
+    ("uncapped_gap_credit",
+     "environment/app/recording_stitcher.py",
+     ("min(gap_s, CREDIT_CAP_S)", "gap_s")),
+    ("duplicate_ballot_overwrite",
+     "environment/app/quiz_poll_broker.py",
+     ("prior = poll[\"ballots\"].get(student_id)", "prior = None")),
+    ("retry_double_counts_room",
+     "environment/app/room_router.py",
+     ("cached = self._placements.get(room_id)", "cached = None")),
 ]
 
 
 def main():
     results = []
-    baseline = {}
-    # Capture baseline module text for the partial fix control.
     tmp0, work0 = fresh_copy()
-    baseline["environment/app/heartbeat_ingestor.py"] = (
-        work0 / "environment/app/heartbeat_ingestor.py").read_text(encoding="utf-8")
+    baseline = (work0 / "environment/app/heartbeat_ingestor.py").read_text(
+        encoding="utf-8")
     shutil.rmtree(tmp0)
     for name, rel, edit in CONTROLS:
         tmp, work = fresh_copy()
@@ -46,7 +56,7 @@ def main():
             target = work / rel
             text = target.read_text(encoding="utf-8")
             if edit is None:
-                target.write_text(baseline[rel], encoding="utf-8")
+                target.write_text(baseline, encoding="utf-8")
             else:
                 old, new = edit
                 assert old in text, name
@@ -61,7 +71,8 @@ def main():
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
     ok = all(r["rejected"] for r in results)
-    print(json.dumps({"negative_controls": results, "all_rejected": ok}))
+    print(json.dumps({"negative_controls": results, "all_rejected": ok,
+                      "controls_total": len(results)}))
     return 0 if ok else 1
 
 

@@ -5,7 +5,7 @@
       "title": "Broken failover baseline and seeded dataset",
       "depends_on": [],
       "checkpoint": "checkpoints/m1",
-      "exit_criteria": "60 rooms, 4268 heartbeat rows, 36 recordings at seed 716998; nop suite fails"
+      "exit_criteria": "60 rooms with 30 joins at HTTP 500, 4268 heartbeat rows at lag 268, 36 recordings, seed 716998; nop suite fails; probe state recorded"
     },
     {
       "id": "M2",
@@ -14,7 +14,7 @@
         "M1"
       ],
       "checkpoint": "checkpoints/m2",
-      "exit_criteria": "60 joins HTTP 200, zero 500, deterministic placement"
+      "exit_criteria": "apply checkpoints/m2/patch.diff: 60 joins HTTP 200, zero 500, peak placement 24, deterministic and retry safe"
     },
     {
       "id": "M3",
@@ -23,7 +23,7 @@
         "M2"
       ],
       "checkpoint": "checkpoints/m3",
-      "exit_criteria": "4000 accepted, 240 duplicates, 28 DLQ rows, lag 0"
+      "exit_criteria": "apply checkpoints/m3/patch.diff: 4000 accepted, 240 duplicates, 28 DLQ rows, lag 0, reingest accepts 0"
     },
     {
       "id": "M4",
@@ -32,7 +32,7 @@
         "M3"
       ],
       "checkpoint": "checkpoints/m4",
-      "exit_criteria": "16 unique ballots, reopen 409, contiguous timelines, ledger hash unchanged"
+      "exit_criteria": "apply checkpoints/m4/patch.diff: 16 unique ballots, reopen and late vote 409, contiguous timelines, 72 credits capped at 90, ledger hash unchanged, end to end recovered"
     }
   ]
 }

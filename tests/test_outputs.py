@@ -218,3 +218,355 @@ def test_end_to_end_credit_seconds_match_gap_caps():
     # Each of 36 lectures has gaps of 90 s and 120 s, credited 90 plus 90.
     assert summary["gap_credit_seconds"] == 36 * 180
     assert summary["recordings_stitched"] == 36
+
+
+# Concurrency, idempotent retry, rollback boundaries, and fault
+# injection. Every assertion below is a behavior bound both the
+# reference design and the alternative design must satisfy, and the
+# unmodified failover baseline must violate.
+
+import random
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
+
+def _run_concurrently(workers):
+    """Run callables released together behind one barrier."""
+    barrier = threading.Barrier(len(workers))
+
+    def guarded(fn):
+        barrier.wait(timeout=10)
+        return fn()
+
+    with ThreadPoolExecutor(max_workers=len(workers)) as pool:
+        return list(pool.map(guarded, workers))
+
+
+def test_concurrent_room_joins_stay_balanced_and_accounted():
+    data = generate_dataset()
+    router = RoomRouter(copy.deepcopy(data["shards"]))
+    initial_load = sum(router.load_snapshot().values())
+    workers = [
+        (lambda room=room: router.join(room["room_id"], room["home_shard"]))
+        for room in data["rooms"]
+    ]
+    results = _run_concurrently(workers)
+    assert all(r["status"] == 200 for r in results)
+    assert not any(r["status"] == 500 for r in results)
+    placement = {}
+    for result in results:
+        placement[result["shard"]] = placement.get(result["shard"], 0) + 1
+    assert max(placement.values()) <= 28, placement
+    assert sum(router.load_snapshot().values()) == initial_load + 60
+
+
+def test_concurrent_retry_of_same_room_places_once():
+    router = RoomRouter(generate_dataset()["shards"])
+    initial_load = sum(router.load_snapshot().values())
+    workers = [lambda: router.join("room-retry", "shard-2") for _ in range(32)]
+    results = _run_concurrently(workers)
+    assert all(r["status"] == 200 for r in results)
+    assert len({r["shard"] for r in results}) == 1
+    assert sum(router.load_snapshot().values()) == initial_load + 1
+    replay = router.join("room-retry", "shard-2")
+    assert replay["shard"] == results[0]["shard"]
+    assert sum(router.load_snapshot().values()) == initial_load + 1
+
+
+def test_failed_join_rolls_back_and_retry_after_recovery_works():
+    router = RoomRouter({
+        "shard-a": {"healthy": False, "load": 3, "redirect": "shard-a"},
+        "shard-b": {"healthy": False, "load": 4, "redirect": None},
+    })
+    assert router.join("room-later", "shard-a")["status"] == 503
+    assert router.join("", "shard-a")["status"] == 422
+    assert router.join("room-later", "shard-ghost")["status"] == 404
+    assert router.load_snapshot() == {"shard-a": 3, "shard-b": 4}
+    router.shards["shard-b"]["healthy"] = True
+    recovered = router.join("room-later", "shard-a")
+    assert recovered["status"] == 200
+    assert recovered["shard"] == "shard-b"
+    assert router.load_snapshot() == {"shard-a": 3, "shard-b": 5}
+
+
+def test_router_chain_self_loop_and_dangling_redirect():
+    chain = RoomRouter({
+        "shard-a": {"healthy": False, "load": 0, "redirect": "shard-b"},
+        "shard-b": {"healthy": False, "load": 0, "redirect": "shard-c"},
+        "shard-c": {"healthy": True, "load": 2, "redirect": None},
+    })
+    joined = chain.join("room-chain", "shard-a")
+    assert joined["status"] == 200 and joined["shard"] == "shard-c"
+    loop = RoomRouter({
+        "shard-a": {"healthy": True, "load": 5, "redirect": "shard-a"},
+        "shard-b": {"healthy": True, "load": 1, "redirect": None},
+        "shard-c": {"healthy": True, "load": 2, "redirect": None},
+    })
+    assert loop.join("room-loop", "shard-a")["shard"] == "shard-b"
+    dangling = RoomRouter({
+        "shard-a": {"healthy": False, "load": 0, "redirect": "shard-ghost"},
+        "shard-b": {"healthy": True, "load": 1, "redirect": None},
+        "shard-c": {"healthy": True, "load": 0, "redirect": None},
+    })
+    result = dangling.join("room-dangle", "shard-a")
+    assert result["status"] == 200 and result["shard"] == "shard-c"
+
+
+def test_concurrent_heartbeat_batches_store_each_key_once():
+    shared = [{"session_id": "sess-c", "student_id": "stu-c-%03d" % i,
+               "interval_idx": i % 10, "duration_s": 30} for i in range(400)]
+    ingestor = HeartbeatIngestor()
+
+    def make_worker(worker_idx):
+        unique = [{"session_id": "sess-c",
+                   "student_id": "stu-w%d-%02d" % (worker_idx, i),
+                   "interval_idx": i, "duration_s": 30} for i in range(50)]
+        return lambda: ingestor.ingest(shared + unique)
+
+    results = _run_concurrently([make_worker(i) for i in range(8)])
+    assert sum(r["accepted"] for r in results) == 800
+    assert sum(r["duplicates"] for r in results) == 8 * 450 - 800
+    assert all(r["lag"] == 0 for r in results)
+    assert ingestor.ingest(shared)["accepted"] == 0
+
+
+def test_heartbeat_stream_failure_rolls_back_then_retry_commits():
+    ingestor = HeartbeatIngestor()
+    good = [{"session_id": "sess-r", "student_id": "stu-r-%d" % i,
+             "interval_idx": i, "duration_s": 30} for i in range(10)]
+    corrupt = {"session_id": "sess-r", "student_id": "stu-bad",
+               "interval_idx": 99, "duration_s": -1}
+
+    def broken_stream():
+        yield from good
+        yield corrupt
+        raise RuntimeError("connection dropped mid batch")
+
+    try:
+        ingestor.ingest(broken_stream())
+        raise AssertionError("stream failure must propagate")
+    except RuntimeError:
+        pass
+    assert ingestor.stored == []
+    assert ingestor.dlq == []
+    committed = ingestor.ingest(good + [corrupt])
+    assert committed["accepted"] == 10
+    assert len(committed["dlq"]) == 1
+    assert committed["lag"] == 0
+    replay = ingestor.ingest(good + [corrupt])
+    assert replay["accepted"] == 0
+    assert replay["duplicates"] == 11
+    assert replay["dlq"] == []
+    assert replay["dlq_total"] == 1
+    assert replay["stored_total"] == 10
+
+
+def test_heartbeat_validation_reason_matrix():
+    ingestor = HeartbeatIngestor()
+    rows = [
+        {"session_id": "s", "student_id": "a", "interval_idx": 0,
+         "duration_s": True},
+        {"session_id": "s", "student_id": "b", "interval_idx": -1,
+         "duration_s": 30},
+        {"session_id": "s", "student_id": "", "interval_idx": 0,
+         "duration_s": 30},
+        {"student_id": "c", "interval_idx": 0, "duration_s": 30},
+        "not-a-row",
+        {"session_id": "s", "student_id": "d", "interval_idx": 0,
+         "duration_s": 30},
+    ]
+    result = ingestor.ingest(rows)
+    assert result["accepted"] == 1
+    assert {row["reason"] for row in result["dlq"]} == {
+        "duration_not_numeric", "invalid_interval_idx",
+        "empty_student_id", "missing_session_id", "malformed_event",
+    }
+    assert result["lag"] == 0
+
+
+def test_heartbeat_totals_are_order_independent():
+    data = generate_dataset()
+    batch = data["heartbeats"] + data["duplicates"] + data["corrupt"]
+    shuffled = list(batch)
+    random.Random(16998).shuffle(shuffled)
+    first = HeartbeatIngestor()
+    second = HeartbeatIngestor()
+    out_first = first.ingest(batch)
+    out_second = second.ingest(shuffled)
+    for field in ("accepted", "duplicates", "lag", "stored_total"):
+        assert out_first[field] == out_second[field]
+    assert len(out_first["dlq"]) == len(out_second["dlq"]) == 28
+    keys_first = {(r["session_id"], r["student_id"], r["interval_idx"])
+                  for r in first.stored}
+    keys_second = {(r["session_id"], r["student_id"], r["interval_idx"])
+                   for r in second.stored}
+    assert keys_first == keys_second
+    assert len(keys_first) == 4000
+
+
+def test_concurrent_poll_votes_and_same_student_race():
+    broker = PollBroker()
+    assert broker.create_poll("poll-race", ["A", "B", "C"])["status"] == 201
+    workers = [
+        (lambda i=i: broker.vote("poll-race", "voter-%02d" % i, "ABC"[i % 3]))
+        for i in range(64)
+    ]
+    results = _run_concurrently(workers)
+    assert all(r["status"] == 200 for r in results)
+    tally = broker.tally("poll-race")
+    assert tally["voters"] == 64
+    assert sum(tally["counts"].values()) == 64
+    racers = [
+        (lambda i=i: broker.vote("poll-race", "voter-late", "AB"[i % 2]))
+        for i in range(16)
+    ]
+    raced = _run_concurrently(racers)
+    assert any(r["status"] == 200 for r in raced)
+    assert all(r["status"] in (200, 409) for r in raced)
+    final = broker.tally("poll-race")
+    assert final["voters"] == 65
+    assert sum(final["counts"].values()) == 65
+
+
+def test_concurrent_close_race_keeps_tally_consistent():
+    broker = PollBroker()
+    broker.create_poll("poll-close", ["A", "B"])
+    for i in range(8):
+        assert broker.vote("poll-close", "seed-%d" % i, "AB"[i % 2])["status"] == 200
+    workers = [
+        (lambda i=i: broker.vote("poll-close", "closer-%02d" % i, "AB"[i % 2]))
+        for i in range(32)
+    ]
+    workers.append(lambda: broker.close_poll("poll-close"))
+    results = _run_concurrently(workers)
+    vote_results, close_result = results[:-1], results[-1]
+    assert close_result["status"] == 200
+    accepted = sum(1 for r in vote_results if r["status"] == 200)
+    assert all(r["status"] in (200, 409) for r in vote_results)
+    tally = broker.tally("poll-close")
+    assert tally["state"] == "CLOSED"
+    assert tally["voters"] == accepted + 8
+    assert sum(tally["counts"].values()) == accepted + 8
+    assert broker.vote("poll-close", "after-close", "A")["status"] == 409
+    assert broker.reopen_poll("poll-close")["status"] == 409
+    assert broker.close_poll("poll-close")["status"] == 200
+    assert broker.tally("poll-close")["voters"] == accepted + 8
+
+
+def test_poll_retry_and_rejected_create_rollback():
+    broker = PollBroker()
+    assert broker.create_poll("poll-x", ["A"])["status"] == 422
+    assert broker.create_poll("poll-x", ["A", "A"])["status"] == 422
+    assert broker.tally("poll-x")["status"] == 404
+    assert broker.create_poll("poll-x", ["A", "B"])["status"] == 201
+    assert broker.create_poll("poll-x", ["A", "B"])["status"] == 200
+    assert broker.create_poll("poll-x", ["A", "C"])["status"] == 409
+    assert broker.vote("poll-x", "stu-1", "A")["status"] == 200
+    replay = broker.vote("poll-x", "stu-1", "A")
+    assert replay["status"] == 200 and replay["idempotent"] is True
+    assert broker.vote("poll-x", "stu-1", "B")["status"] == 409
+    assert broker.tally("poll-x")["voters"] == 1
+    assert broker.close_poll("poll-x")["status"] == 200
+    assert broker.close_poll("poll-x")["status"] == 200
+    assert broker.create_poll("poll-x", ["A", "B"])["state"] == "CLOSED"
+    assert broker.tally("poll-x")["counts"] == {"A": 1, "B": 0}
+    assert broker.close_poll("missing")["status"] == 404
+    assert broker.reopen_poll("missing")["status"] == 404
+
+
+def test_stitch_gap_boundaries_and_adjacent_chapters():
+    ledger = [{"lecture_id": "lec-b", "student_id": "stu-1", "attended_s": 10}]
+    chapters = [
+        {"start_s": 0, "end_s": 100},
+        {"start_s": 101, "end_s": 200},
+        {"start_s": 290, "end_s": 400},
+        {"start_s": 491, "end_s": 600},
+        {"start_s": 600, "end_s": 700},
+    ]
+    out = stitch("lec-b", chapters, ledger)
+    assert [g["gap_s"] for g in out["gaps"]] == [1, 90, 91]
+    assert [c["credit_s"] for c in out["credits"]] == [1, 90, 90]
+    assert [(c["gap_start_s"], c["gap_end_s"]) for c in out["credits"]] == [
+        (100, 101), (200, 290), (400, 491)]
+    assert all(c["lecture_id"] == "lec-b" for c in out["credits"])
+    for prev, nxt in zip(out["timeline"], out["timeline"][1:]):
+        assert prev["end_s"] == nxt["start_s"]
+    assert out["timeline"][-1] == {"kind": "chapter", "start_s": 491,
+                                   "end_s": 700}
+    assert out["ledger_hash_before"] == out["ledger_hash_after"]
+
+
+def test_stitch_invalid_chapter_rolls_back_inputs():
+    ledger = [{"lecture_id": "lec-c", "student_id": "stu-1", "attended_s": 10}]
+    bad_inputs = [
+        [{"start_s": 100, "end_s": 50}],
+        [{"start_s": -5, "end_s": 50}],
+        [{"start_s": True, "end_s": 50}],
+        [{"start_s": 0}],
+        ["not-a-chapter"],
+    ]
+    for chapters in bad_inputs:
+        chapters_before = copy.deepcopy(chapters)
+        ledger_before = copy.deepcopy(ledger)
+        try:
+            stitch("lec-c", chapters, ledger)
+            raise AssertionError("malformed chapter must raise ValueError")
+        except ValueError:
+            pass
+        assert chapters == chapters_before
+        assert ledger == ledger_before
+    fixed = stitch("lec-c", [{"start_s": 0, "end_s": 50},
+                             {"start_s": 80, "end_s": 120}], ledger)
+    assert fixed["credits"][0]["credit_s"] == 30
+
+
+def test_stitch_replay_is_idempotent_and_inputs_immutable():
+    chapters = [
+        {"start_s": 900, "end_s": 1500},
+        {"start_s": 0, "end_s": 1000},
+        {"start_s": 1400, "end_s": 2000},
+        {"start_s": 2100, "end_s": 2400},
+    ]
+    ledger = [{"lecture_id": "lec-d", "student_id": "stu-1", "attended_s": 10}]
+    chapters_before = copy.deepcopy(chapters)
+    ledger_before = copy.deepcopy(ledger)
+    first = stitch("lec-d", chapters, ledger)
+    second = stitch("lec-d", chapters, ledger)
+    assert first == second
+    assert chapters == chapters_before
+    assert ledger == ledger_before
+    assert first["timeline"] == [
+        {"kind": "chapter", "start_s": 0, "end_s": 2000},
+        {"kind": "gap_credit", "start_s": 2000, "end_s": 2100},
+        {"kind": "chapter", "start_s": 2100, "end_s": 2400},
+    ]
+
+
+def test_end_to_end_all_shards_down_never_500():
+    from app.service import recover_lecture_session
+    data = generate_dataset()
+    for cfg in data["shards"].values():
+        cfg["healthy"] = False
+    summary = recover_lecture_session(data)
+    assert summary["recovered"] is False
+    assert summary["rooms_joined"] == 0
+    assert summary["rooms_500"] == 0
+    assert summary["heartbeats_accepted"] == 4000
+    assert summary["ingest_lag"] == 0
+    assert summary["poll_voters"] == 16
+    assert summary["gap_credits"] == 72
+    assert summary["ledger_hash_unchanged"] is True
+
+
+def test_end_to_end_reversed_rooms_and_concurrent_recovery():
+    from app.service import recover_lecture_session
+    data = generate_dataset()
+    data["rooms"] = list(reversed(data["rooms"]))
+    summary = recover_lecture_session(data)
+    assert summary["recovered"] is True
+    assert summary["peak_shard_placement"] <= 28
+    workers = [lambda: recover_lecture_session(generate_dataset())
+               for _ in range(4)]
+    summaries = _run_concurrently(workers)
+    assert all(s["recovered"] is True for s in summaries)
+    assert all(s == summaries[0] for s in summaries)

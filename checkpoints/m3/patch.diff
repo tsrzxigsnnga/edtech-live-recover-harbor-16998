@@ -1,0 +1,121 @@
+diff --git a/environment/app/heartbeat_ingestor.py b/environment/app/heartbeat_ingestor.py
+index 7272df9..a7e45d4 100644
+--- a/environment/app/heartbeat_ingestor.py
++++ b/environment/app/heartbeat_ingestor.py
+@@ -1,25 +1,99 @@
+-"""Attendance heartbeat ingestion (post failover baseline)."""
++"""Attendance heartbeat ingestion (recovered).
+ 
++Recovery rule: validate first, dedup second, store last. Corrupt packets
++(negative or oversized duration, missing or empty identity fields, a
++bad interval index, a non numeric duration, a malformed row) go to the
++DLQ with a reason and never reach attendance. A repeated
++(session_id, student_id, interval_idx) key is counted as a duplicate and
++dropped. After a batch drains, lag is exactly zero.
++
++Atomicity and retry rule: a batch is staged in full before anything is
++committed, under one lock. If the event stream raises midway, stored
++rows, dedup keys, and DLQ rows are all left exactly as they were, so
++the caller can retry the whole batch. Retrying an already committed
++batch is a no op: valid rows count as duplicates, and an already
++quarantined corrupt row is not quarantined twice.
++"""
++
++import json
++import threading
++
++MAX_DURATION_S = 3600
++REQUIRED_FIELDS = ("session_id", "student_id", "interval_idx", "duration_s")
+ 
+-class HeartbeatIngestor:
+-    """Store every packet that arrives, duplicates and corrupt alike."""
+ 
++class HeartbeatIngestor:
+     def __init__(self):
+         self.stored = []
+         self.keys = set()
++        self.dlq = []
++        self._dlq_keys = set()
++        self._lock = threading.Lock()
++
++    def _corrupt_reason(self, ev):
++        if not isinstance(ev, dict):
++            return "malformed_event"
++        for field in REQUIRED_FIELDS:
++            if ev.get(field) is None:
++                return "missing_" + field
++        for field in ("session_id", "student_id"):
++            if not isinstance(ev[field], str) or not ev[field]:
++                return "empty_" + field
++        interval = ev["interval_idx"]
++        if isinstance(interval, bool) or not isinstance(interval, int) or interval < 0:
++            return "invalid_interval_idx"
++        duration = ev["duration_s"]
++        if not isinstance(duration, (int, float)) or isinstance(duration, bool):
++            return "duration_not_numeric"
++        if duration < 0:
++            return "negative_duration"
++        if duration > MAX_DURATION_S:
++            return "duration_too_large"
++        return None
++
++    @staticmethod
++    def _dlq_key(ev, reason):
++        try:
++            raw = json.dumps(ev, sort_keys=True, separators=(",", ":"),
++                             default=repr)
++        except (TypeError, ValueError):
++            raw = repr(ev)
++        return (reason, raw)
+ 
+     def ingest(self, events):
+-        accepted = 0
+-        duplicates = 0
+-        corrupt = 0
+-        for ev in events:
+-            key = (ev.get("session_id"), ev.get("student_id"), ev.get("interval_idx"))
+-            if key in self.keys:
+-                duplicates += 1
+-            if not isinstance(ev.get("duration_s"), (int, float)) or ev["duration_s"] < 0:
+-                corrupt += 1
+-            self.keys.add(key)
+-            self.stored.append(dict(ev))
+-            accepted += 1
+-        return {"accepted": accepted, "duplicates": duplicates, "dlq": [],
+-                "lag": duplicates + corrupt, "stored_total": len(self.stored)}
++        # Materialize first: a stream that raises here commits nothing.
++        batch = list(events)
++        with self._lock:
++            staged_rows = []
++            staged_keys = set()
++            staged_dlq = []
++            staged_dlq_keys = set()
++            duplicates = 0
++            for ev in batch:
++                reason = self._corrupt_reason(ev)
++                if reason is not None:
++                    marker = self._dlq_key(ev, reason)
++                    if marker in self._dlq_keys or marker in staged_dlq_keys:
++                        duplicates += 1
++                        continue
++                    staged_dlq_keys.add(marker)
++                    staged_dlq.append({
++                        "event": dict(ev) if isinstance(ev, dict) else ev,
++                        "reason": reason,
++                    })
++                    continue
++                key = (ev["session_id"], ev["student_id"], ev["interval_idx"])
++                if key in self.keys or key in staged_keys:
++                    duplicates += 1
++                    continue
++                staged_keys.add(key)
++                staged_rows.append(dict(ev))
++            # Single commit point: nothing above mutated shared state.
++            self.keys |= staged_keys
++            self.stored.extend(staged_rows)
++            self._dlq_keys |= staged_dlq_keys
++            self.dlq.extend(staged_dlq)
++            return {"accepted": len(staged_rows), "duplicates": duplicates,
++                    "dlq": staged_dlq, "lag": 0,
++                    "stored_total": len(self.stored),
++                    "dlq_total": len(self.dlq)}

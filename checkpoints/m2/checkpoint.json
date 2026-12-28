@@ -1,7 +1,39 @@
 {
+  "expected_state": {
+    "duplicate_vote_status": 200,
+    "end_to_end_recovered": false,
+    "gap_credit_seconds": 7560,
+    "gap_credits": 72,
+    "heartbeats_accepted": 4268,
+    "heartbeats_dlq": 0,
+    "heartbeats_duplicates": 240,
+    "ingest_lag": 268,
+    "late_vote_status": 200,
+    "ledger_hash_unchanged": false,
+    "peak_shard_placement": 24,
+    "poll_state": "OPEN",
+    "poll_voters": 18,
+    "reingest_accepted": 4000,
+    "reopen_status": 200,
+    "rooms_500": 0,
+    "rooms_503": 0,
+    "rooms_joined": 60,
+    "timelines_contiguous": false
+  },
   "milestone": "M2",
   "module_sha256": {
-    "room_router.py": "fd5e5d29189ab918f4c8403067031e029692660ffe39a480be62e18b21cac980"
+    "__init__.py": "eca928a46d7656e7482249c8d99c72cdc9bea841d4898902cad38706ac6f55c8",
+    "heartbeat_ingestor.py": "bf7d2d0cf060a050c968ce6ca494c25ef13017ce521470bc01563f9ac7d650f7",
+    "quiz_poll_broker.py": "c63d9802ea562650b48d2def01e60376d99c2df2d9457d1cfe659f1727004e48",
+    "recording_stitcher.py": "3f1dc4b3539e1f6b123d64001ec98e5a112e8698e34835b55853c67255dbd7a7",
+    "room_router.py": "ece77c1d807aa5950b5de1b5429cb35e5ec8d963753528832cb90503cfb84271",
+    "service.py": "b783a3a9f0cead424626c5857a74b96c337da5670f15a1fcdaf0dc9a5f923564"
   },
-  "note": "Router recovered: visited set walk plus least loaded healthy placement."
+  "patch_file": "checkpoints/m2/patch.diff",
+  "patch_sha256": "311f8402f825de26a23a0a7318677b4d768a06f06418e1740fd8bca0d6eba12c",
+  "patched_files": [
+    "environment/app/room_router.py"
+  ],
+  "probe": "audit/milestone_probe.py",
+  "title": "Cycle safe shard routing"
 }

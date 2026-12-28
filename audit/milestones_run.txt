@@ -1,7 +1,11 @@
 script: audit/verify_milestones.py
 exit: 0
-elapsed_s: 0.077
+elapsed_s: 0.451
 --- stdout ---
-{"dag_acyclic": true, "milestones": ["M1", "M2", "M3", "M4"], "checkpoint_replay": [{"milestone": "M1", "modules_checked": 4, "replay": "pass"}, {"milestone": "M2", "modules_checked": 1, "replay": "pass"}, {"milestone": "M3", "modules_checked": 1, "replay": "pass"}, {"milestone": "M4", "modules_checked": 2, "replay": "pass"}], "trace_entries": 4, "trace_monotonic": true}
+M1 replay pass rooms_joined 30 lag 268 recovered False
+M2 replay pass rooms_joined 60 lag 268 recovered False
+M3 replay pass rooms_joined 60 lag 0 recovered False
+M4 replay pass rooms_joined 60 lag 0 recovered True
+{"dag_acyclic": true, "trace_entries": 4, "replay": ["M1:pass", "M2:pass", "M3:pass", "M4:pass"]}
 --- stderr tail ---
 

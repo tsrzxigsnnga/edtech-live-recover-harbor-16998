@@ -35,6 +35,6 @@ milestones:
   checkpoints: checkpoints/m1..m4
 audit:
   verify: audit/verify_all.sh
-  mutants_min: 24
-  negative_controls_min: 3
+  mutants_min: 32
+  negative_controls_min: 6
 license: MIT

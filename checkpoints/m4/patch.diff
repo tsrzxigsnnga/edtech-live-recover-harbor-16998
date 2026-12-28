@@ -1,0 +1,227 @@
+diff --git a/environment/app/quiz_poll_broker.py b/environment/app/quiz_poll_broker.py
+index 3c25cce..876c57e 100644
+--- a/environment/app/quiz_poll_broker.py
++++ b/environment/app/quiz_poll_broker.py
+@@ -1,38 +1,97 @@
+-"""Live quiz poll broker (post failover baseline)."""
++"""Live quiz poll broker (recovered).
+ 
++Recovery rule: poll state is monotonic. OPEN may move to CLOSED exactly
++once and never back. One ballot per (poll_id, student_id); the first
++ballot wins, a changed ballot and any post close ballot return 409.
++
++Retry and rollback rule: every transition runs under one lock, so
++concurrent voters and a concurrent close cannot interleave into a lost
++or double counted ballot. Replaying the same ballot choice while the
++poll is open, recreating a poll with identical options, and closing an
++already closed poll are idempotent no ops. A rejected create (empty,
++single, or duplicated options) records nothing, and a rejected ballot
++never consumes the student slot.
++"""
++
++import threading
+ 
+-class PollBroker:
+-    """Polls can be reopened after failover and votes overwrite freely."""
+ 
++class PollBroker:
+     def __init__(self):
+         self.polls = {}
++        self._lock = threading.Lock()
++
++    @staticmethod
++    def _valid_options(options):
++        return (
++            isinstance(options, (list, tuple))
++            and len(options) >= 2
++            and all(isinstance(o, str) and o for o in options)
++            and len(set(options)) == len(options)
++        )
+ 
+     def create_poll(self, poll_id, options):
+-        self.polls[poll_id] = {"options": list(options), "state": "OPEN", "votes": []}
+-        return {"status": 201, "poll_id": poll_id, "state": "OPEN"}
++        with self._lock:
++            if not self._valid_options(options):
++                return {"status": 422, "poll_id": poll_id,
++                        "reason": "invalid_options"}
++            existing = self.polls.get(poll_id)
++            if existing is not None:
++                if existing["options"] == list(options):
++                    return {"status": 200, "poll_id": poll_id,
++                            "state": existing["state"], "idempotent": True}
++                return {"status": 409, "poll_id": poll_id,
++                        "reason": "poll_exists"}
++            self.polls[poll_id] = {"options": list(options), "state": "OPEN",
++                                   "ballots": {}}
++            return {"status": 201, "poll_id": poll_id, "state": "OPEN"}
+ 
+     def vote(self, poll_id, student_id, choice):
+-        poll = self.polls.get(poll_id)
+-        if poll is None:
+-            return {"status": 404, "poll_id": poll_id}
+-        poll["votes"].append((student_id, choice))
+-        return {"status": 200, "poll_id": poll_id, "choice": choice}
++        with self._lock:
++            poll = self.polls.get(poll_id)
++            if poll is None:
++                return {"status": 404, "poll_id": poll_id}
++            if poll["state"] != "OPEN":
++                return {"status": 409, "poll_id": poll_id, "reason": "poll_closed"}
++            if choice not in poll["options"]:
++                return {"status": 422, "poll_id": poll_id, "reason": "unknown_option"}
++            prior = poll["ballots"].get(student_id)
++            if prior is not None:
++                if prior == choice:
++                    return {"status": 200, "poll_id": poll_id, "choice": choice,
++                            "idempotent": True}
++                return {"status": 409, "poll_id": poll_id,
++                        "reason": "duplicate_ballot"}
++            poll["ballots"][student_id] = choice
++            return {"status": 200, "poll_id": poll_id, "choice": choice}
+ 
+     def close_poll(self, poll_id):
+-        poll = self.polls[poll_id]
+-        poll["state"] = "CLOSED"
+-        return {"status": 200, "poll_id": poll_id, "state": "CLOSED"}
++        with self._lock:
++            poll = self.polls.get(poll_id)
++            if poll is None:
++                return {"status": 404, "poll_id": poll_id}
++            already = poll["state"] == "CLOSED"
++            poll["state"] = "CLOSED"
++            return {"status": 200, "poll_id": poll_id, "state": "CLOSED",
++                    "idempotent": already}
+ 
+     def reopen_poll(self, poll_id):
+-        poll = self.polls[poll_id]
+-        poll["state"] = "OPEN"
+-        return {"status": 200, "poll_id": poll_id, "state": "OPEN"}
++        with self._lock:
++            poll = self.polls.get(poll_id)
++            if poll is None:
++                return {"status": 404, "poll_id": poll_id}
++            if poll["state"] == "CLOSED":
++                return {"status": 409, "poll_id": poll_id,
++                        "reason": "monotonic_close"}
++            return {"status": 200, "poll_id": poll_id, "state": "OPEN"}
+ 
+     def tally(self, poll_id):
+-        poll = self.polls[poll_id]
+-        counts = {opt: 0 for opt in poll["options"]}
+-        for _student, choice in poll["votes"]:
+-            if choice in counts:
++        with self._lock:
++            poll = self.polls.get(poll_id)
++            if poll is None:
++                return {"status": 404, "state": None, "counts": {}, "voters": 0}
++            counts = {opt: 0 for opt in poll["options"]}
++            for choice in poll["ballots"].values():
+                 counts[choice] += 1
+-        return {"state": poll["state"], "counts": counts,
+-                "voters": len(poll["votes"])}
++            return {"status": 200, "state": poll["state"], "counts": counts,
++                    "voters": len(poll["ballots"])}
+diff --git a/environment/app/recording_stitcher.py b/environment/app/recording_stitcher.py
+index 80da395..75f27ed 100644
+--- a/environment/app/recording_stitcher.py
++++ b/environment/app/recording_stitcher.py
+@@ -1,26 +1,85 @@
+-"""Recording chapter stitcher (post failover baseline)."""
++"""Recording chapter stitcher (recovered).
+ 
++Recovery rule: sort chapters, merge overlaps, and fill every split gap
++with an explicit gap segment so the replay timeline is contiguous.
++Attendance repair is append only: credits are returned as new
++attendance_gap_credits rows capped at 90 seconds per gap, and the
++attendance_ledger rows passed in are never mutated, so their SHA-256
++hash is identical before and after stitching.
++
++Boundary rule: stitch is a pure function of its inputs. Chapter rows
++and ledger rows are read, never written, so replaying the same stitch
++returns the identical result. A malformed chapter (missing or non
++numeric bounds, a negative start, an end before its start) raises
++ValueError before any output is produced, leaving both inputs intact
++for a corrected retry. Zero length chapters carry no media and are
++skipped; adjacent chapters earn no credit.
++"""
++
++import copy
+ import hashlib
+ import json
+ 
++CREDIT_CAP_S = 90
++
+ 
+ def ledger_hash(ledger):
+     raw = json.dumps(ledger, sort_keys=True, separators=(",", ":")).encode()
+     return hashlib.sha256(raw).hexdigest()
+ 
+ 
++def _validated_spans(chapters):
++    spans = []
++    for ch in chapters:
++        if not isinstance(ch, dict):
++            raise ValueError("chapter row is not a mapping")
++        start = ch.get("start_s")
++        end = ch.get("end_s")
++        for value in (start, end):
++            if isinstance(value, bool) or not isinstance(value, (int, float)):
++                raise ValueError("chapter bounds must be numeric")
++        if start < 0:
++            raise ValueError("chapter start must not be negative")
++        if end < start:
++            raise ValueError("chapter end precedes its start")
++        if end > start:
++            spans.append({"start_s": start, "end_s": end})
++    return spans
++
++
+ def stitch(lecture_id, chapters, ledger):
+-    """Concatenate chapters as stored and patch attendance in place."""
++    before = ledger_hash(ledger)
++    snapshot = copy.deepcopy(ledger)
++    ordered = sorted(_validated_spans(chapters),
++                     key=lambda ch: (ch["start_s"], ch["end_s"]))
++    merged = []
++    for ch in ordered:
++        if ch["end_s"] <= ch["start_s"]:
++            continue
++        if merged and ch["start_s"] <= merged[-1]["end_s"]:
++            merged[-1]["end_s"] = max(merged[-1]["end_s"], ch["end_s"])
++        else:
++            merged.append({"start_s": ch["start_s"], "end_s": ch["end_s"]})
+     timeline = []
++    gaps = []
+     credits = []
+-    ordered = list(chapters)
+-    for idx, ch in enumerate(ordered):
+-        timeline.append({"kind": "chapter", "start_s": ch["start_s"], "end_s": ch["end_s"]})
+-        if idx + 1 < len(ordered):
+-            gap = ordered[idx + 1]["start_s"] - ch["end_s"]
+-            if gap > 0:
+-                credits.append({"lecture_id": lecture_id, "credit_s": gap})
+-                ledger.append({"lecture_id": lecture_id, "kind": "gap_patch",
+-                               "credit_s": gap})
+-    return {"lecture_id": lecture_id, "timeline": timeline, "gaps": [],
+-            "credits": credits, "ledger_hash": ledger_hash(ledger)}
++    for idx, ch in enumerate(merged):
++        timeline.append({"kind": "chapter", "start_s": ch["start_s"],
++                         "end_s": ch["end_s"]})
++        if idx + 1 < len(merged):
++            gap_start = ch["end_s"]
++            gap_end = merged[idx + 1]["start_s"]
++            if gap_end > gap_start:
++                gap_s = gap_end - gap_start
++                gaps.append({"start_s": gap_start, "end_s": gap_end,
++                             "gap_s": gap_s})
++                timeline.append({"kind": "gap_credit", "start_s": gap_start,
++                                 "end_s": gap_end})
++                credits.append({"lecture_id": lecture_id,
++                                "credit_s": min(gap_s, CREDIT_CAP_S),
++                                "gap_start_s": gap_start,
++                                "gap_end_s": gap_end})
++    assert ledger == snapshot, "attendance_ledger must stay immutable"
++    return {"lecture_id": lecture_id, "timeline": timeline, "gaps": gaps,
++            "credits": credits, "ledger_hash_before": before,
++            "ledger_hash_after": ledger_hash(ledger)}

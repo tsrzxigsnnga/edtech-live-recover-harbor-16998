@@ -1,0 +1,24 @@
+{
+  "milestone": "M3",
+  "state": {
+    "duplicate_vote_status": 200,
+    "end_to_end_recovered": false,
+    "gap_credit_seconds": 7560,
+    "gap_credits": 72,
+    "heartbeats_accepted": 4000,
+    "heartbeats_dlq": 28,
+    "heartbeats_duplicates": 240,
+    "ingest_lag": 0,
+    "late_vote_status": 200,
+    "ledger_hash_unchanged": false,
+    "peak_shard_placement": 24,
+    "poll_state": "OPEN",
+    "poll_voters": 18,
+    "reingest_accepted": 0,
+    "reopen_status": 200,
+    "rooms_500": 0,
+    "rooms_503": 0,
+    "rooms_joined": 60,
+    "timelines_contiguous": false
+  }
+}

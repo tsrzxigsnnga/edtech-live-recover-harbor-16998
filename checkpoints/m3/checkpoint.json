@@ -1,7 +1,39 @@
 {
+  "expected_state": {
+    "duplicate_vote_status": 200,
+    "end_to_end_recovered": false,
+    "gap_credit_seconds": 7560,
+    "gap_credits": 72,
+    "heartbeats_accepted": 4000,
+    "heartbeats_dlq": 28,
+    "heartbeats_duplicates": 240,
+    "ingest_lag": 0,
+    "late_vote_status": 200,
+    "ledger_hash_unchanged": false,
+    "peak_shard_placement": 24,
+    "poll_state": "OPEN",
+    "poll_voters": 18,
+    "reingest_accepted": 0,
+    "reopen_status": 200,
+    "rooms_500": 0,
+    "rooms_503": 0,
+    "rooms_joined": 60,
+    "timelines_contiguous": false
+  },
   "milestone": "M3",
   "module_sha256": {
-    "heartbeat_ingestor.py": "fae153bf0efdc1a9b38a59994c33a920492e9519059a8a31cb03a7fe819ab5e6"
+    "__init__.py": "eca928a46d7656e7482249c8d99c72cdc9bea841d4898902cad38706ac6f55c8",
+    "heartbeat_ingestor.py": "aa0443998ac5dfa91be7bcb83bbae9b8deeb9aa58ca73c24b559edd77b8f24b9",
+    "quiz_poll_broker.py": "c63d9802ea562650b48d2def01e60376d99c2df2d9457d1cfe659f1727004e48",
+    "recording_stitcher.py": "3f1dc4b3539e1f6b123d64001ec98e5a112e8698e34835b55853c67255dbd7a7",
+    "room_router.py": "ece77c1d807aa5950b5de1b5429cb35e5ec8d963753528832cb90503cfb84271",
+    "service.py": "b783a3a9f0cead424626c5857a74b96c337da5670f15a1fcdaf0dc9a5f923564"
   },
-  "note": "Ingestor recovered: validate, DLQ corrupt rows, dedup by identity key."
+  "patch_file": "checkpoints/m3/patch.diff",
+  "patch_sha256": "1d2f0ffd0e5f275d1128bcafffb59e45db3786a8300dd386e4994dd34082d699",
+  "patched_files": [
+    "environment/app/heartbeat_ingestor.py"
+  ],
+  "probe": "audit/milestone_probe.py",
+  "title": "Heartbeat DLQ and dedup to lag zero"
 }
