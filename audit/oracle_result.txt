@@ -1,9 +1,8 @@
 scenario: oracle
 patch: solution/reference.patch
 pytest_exit: 0
-elapsed_s: 0.705
+elapsed_s: 0.446
 expected: pass
 result: PASS
---- pytest tail ---
-........................................                                 [100%]
-40 passed in 0.48s
+--- test runner tail ---
+40 passed in 0.38s

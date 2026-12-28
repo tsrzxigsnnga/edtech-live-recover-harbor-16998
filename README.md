@@ -18,11 +18,11 @@ verification harness and measured logs: 40 behavior and integrity
 tests, 40 detected mutants, 7 rejected negative controls, stepwise
 M1 to M4 checkpoint replay, and an 8 step isolated trial log.
 
-Verify locally with no Docker and no network beyond package install:
+Verify locally with no Docker, no network, and no package install
+(the harness uses pytest when installed and falls back to the stdlib
+runner in audit/run_tests_stdlib.py on a bare Python 3):
 
-    python3 -m venv .venv
-    .venv/bin/pip install -r requirements.txt
-    PATH="$PWD/.venv/bin:$PATH" bash audit/verify_all.sh
+    bash audit/verify_all.sh
 
 Containerized run: docker compose up --build. The compose network is
 internal only and the app service mounts only environment/, never

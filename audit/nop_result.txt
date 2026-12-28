@@ -1,12 +1,12 @@
 scenario: nop
 patch: none (nop baseline)
 pytest_exit: 1
-elapsed_s: 1.007
+elapsed_s: 0.294
 expected: fail
 result: PASS
---- pytest tail ---
-FAILED tests/test_outputs.py::test_stitch_invalid_chapter_rolls_back_inputs
-FAILED tests/test_outputs.py::test_stitch_replay_is_idempotent_and_inputs_immutable
-FAILED tests/test_outputs.py::test_end_to_end_all_shards_down_never_500 - ass...
-FAILED tests/test_outputs.py::test_end_to_end_reversed_rooms_and_concurrent_recovery
-31 failed, 9 passed in 0.77s
+--- test runner tail ---
+  File "/tmp/harbor16998_9mk3ke02/repo/tests/test_outputs.py", line 566, in test_end_to_end_reversed_rooms_and_concurrent_recovery
+    assert summary["recovered"] is True
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError
+31 failed, 9 passed in 0.23s

@@ -1,7 +1,9 @@
 """End to end verification. Runs every check for real and writes logs.
 
-Local mode needs no Docker: each scenario runs in a fresh temp copy of
-the repo with the current Python interpreter. Container mode is the
+Local mode needs no Docker and no package install: each scenario runs
+in a fresh temp copy of the repo with the current Python interpreter,
+using pytest when installed and the stdlib runner in
+audit/run_tests_stdlib.py otherwise. Container mode is the
 same script inside the image defined by Dockerfile and
 docker-compose.yml. Timings in the logs are measured, never estimated.
 """
@@ -39,8 +41,9 @@ def scenario(name, patch_rel, expect_pass):
                  "elapsed_s: %.3f" % elapsed,
                  "expected: " + ("pass" if expect_pass else "fail"),
                  "result: " + ("PASS" if passed == expect_pass else "FAIL"),
-                 "--- pytest tail ---",
-                 "\n".join(proc.stdout.strip().splitlines()[-5:])]
+                 "--- test runner tail ---",
+                 "\n".join((proc.stdout + proc.stderr).strip()
+                           .splitlines()[-5:])]
         write_log(name + "_result.txt", lines)
         print("\n".join(lines[:6]))
         return passed == expect_pass, elapsed
@@ -278,7 +281,8 @@ def sha256sums():
         if not path.is_file():
             continue
         rel = path.relative_to(ROOT).as_posix()
-        if rel.startswith(".git/") or rel == "audit/SHA256SUMS":
+        if rel.startswith((".git/", ".venv/", "venv/")) \
+                or rel == "audit/SHA256SUMS":
             continue
         if "__pycache__" in rel or ".pytest_cache" in rel:
             continue

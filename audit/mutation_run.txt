@@ -1,6 +1,6 @@
 script: audit/run_mutants.py
 exit: 0
-elapsed_s: 31.562
+elapsed_s: 17.870
 --- stdout ---
 router_max_load detected
 router_all_down_200 detected
@@ -42,6 +42,6 @@ stitch_credit_zero detected
 stitch_invalid_chapter_accepted detected
 stitch_negative_start_accepted detected
 stitch_credit_gap_bounds_wrong detected
-{"mutants_total": 40, "detected": 40, "detection_rate": 1.0, "elapsed_s": 31.506}
+{"mutants_total": 40, "detected": 40, "detection_rate": 1.0, "elapsed_s": 17.809}
 --- stderr tail ---
 
