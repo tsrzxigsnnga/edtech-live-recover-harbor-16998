@@ -1,0 +1,7 @@
+{
+  "milestone": "M2",
+  "module_sha256": {
+    "room_router.py": "fd5e5d29189ab918f4c8403067031e029692660ffe39a480be62e18b21cac980"
+  },
+  "note": "Router recovered: visited set walk plus least loaded healthy placement."
+}

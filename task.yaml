@@ -1,0 +1,40 @@
+name: edtech-live-recover-harbor-16998
+version: 1.0.0
+category: B4
+domain: online education fault diagnosis and recovery
+difficulty: expert
+seed: 716998
+description: >-
+  Recover a live classroom signaling, attendance heartbeat, quiz poll,
+  and recording chapter backend from post failover shard redirect
+  loops, duplicate and corrupt heartbeat storms, reopened closed
+  polls, and split recording gaps, using append only gap credits that
+  keep attendance ledger hashes intact.
+environment:
+  dockerfile: Dockerfile
+  compose: docker-compose.yml
+  network: none during solve
+  memory_cap: 1.5GB
+  cpu_cap: 2
+  mounts_excluded_from_solve:
+    - tests
+    - solution
+    - checkpoints
+    - audit
+solution:
+  solve_script: solution/solve.sh
+  reference_patch: solution/reference.patch
+  alt_impl_patch: solution/alt_impl.patch
+tests:
+  behavior: tests/test_outputs.py
+  anti_cheat: tests/test_anti_cheat.py
+  runner: pytest
+milestones:
+  dag: milestones/DAG.json
+  trace: milestones/trace.jsonl
+  checkpoints: checkpoints/m1..m4
+audit:
+  verify: audit/verify_all.sh
+  mutants_min: 24
+  negative_controls_min: 3
+license: MIT

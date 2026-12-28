@@ -1,0 +1,11 @@
+script: audit/run_negative_controls.py
+exit: 0
+elapsed_s: 1.799
+--- stdout ---
+partial_fix_router_only rejected exit 1
+drop_dlq_accept_corrupt rejected exit 1
+edit_ledger_in_place rejected exit 1
+reopen_closed_poll rejected exit 1
+{"negative_controls": [{"control": "partial_fix_router_only", "rejected": true, "pytest_exit": 1, "elapsed_s": 0.425}, {"control": "drop_dlq_accept_corrupt", "rejected": true, "pytest_exit": 1, "elapsed_s": 0.399}, {"control": "edit_ledger_in_place", "rejected": true, "pytest_exit": 1, "elapsed_s": 0.433}, {"control": "reopen_closed_poll", "rejected": true, "pytest_exit": 1, "elapsed_s": 0.381}], "all_rejected": true}
+--- stderr tail ---
+

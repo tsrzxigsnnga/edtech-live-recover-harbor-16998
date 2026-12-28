@@ -1,0 +1,7 @@
+{
+  "milestone": "M3",
+  "module_sha256": {
+    "heartbeat_ingestor.py": "fae153bf0efdc1a9b38a59994c33a920492e9519059a8a31cb03a7fe819ab5e6"
+  },
+  "note": "Ingestor recovered: validate, DLQ corrupt rows, dedup by identity key."
+}

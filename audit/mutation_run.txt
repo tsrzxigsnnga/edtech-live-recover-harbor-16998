@@ -1,0 +1,33 @@
+script: audit/run_mutants.py
+exit: 0
+elapsed_s: 10.712
+--- stdout ---
+router_max_load killed
+router_all_down_200 killed
+router_no_load_increment killed
+router_recovered_false killed
+router_unknown_200 killed
+router_place_on_unhealthy killed
+hb_negative_accepted killed
+hb_oversize_accepted killed
+hb_no_dedup killed
+hb_lag_nonzero killed
+hb_dlq_not_recorded killed
+hb_missing_field_accepted killed
+hb_duplicate_count_zero killed
+poll_duplicate_allowed killed
+poll_closed_vote_allowed killed
+poll_reopen_allowed killed
+poll_unknown_option_allowed killed
+poll_close_noop killed
+poll_tally_off_by_one killed
+stitch_credit_uncapped killed
+stitch_no_gap_segment killed
+stitch_unsorted killed
+stitch_no_overlap_merge killed
+stitch_ledger_mutated killed
+stitch_gap_not_recorded killed
+stitch_credit_zero killed
+{"mutants_total": 26, "killed": 26, "kill_rate": 1.0}
+--- stderr tail ---
+

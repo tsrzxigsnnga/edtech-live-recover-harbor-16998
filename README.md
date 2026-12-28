@@ -1,0 +1,30 @@
+# Live classroom failover recovery (Harbor task)
+
+Original Harbor style task environment for online education fault
+diagnosis and recovery. A media shard failover left redirect loops,
+heartbeat duplicate and corrupt storms, reopened closed polls, and
+split recording gaps. The solver repairs four Python modules so that
+60 rooms join with zero HTTP 500, 4268 heartbeat rows drain to lag 0
+with 28 DLQ rows, 16 poll clients vote exactly once under monotonic
+close, and 36 recordings stitch gap free with append only credits
+capped at 90 seconds while attendance ledger hashes stay unchanged.
+
+Layout: task.yaml and instruction.md define the task. environment/
+holds the broken baseline, schema, and seeded data. solution/ holds
+solve.sh plus reference and alternative patches. tests/ holds behavior
+and anti cheat suites. milestones/ and checkpoints/ hold the M1 to M4
+dependency graph, trace, and replayable checkpoints. audit/ holds the
+verification harness and measured logs.
+
+Verify locally with no Docker and no network beyond package install:
+
+    python3 -m venv .venv
+    .venv/bin/pip install -r requirements.txt
+    PATH="$PWD/.venv/bin:$PATH" bash audit/verify_all.sh
+
+Containerized run: docker compose up --build. The compose network is
+internal only and the app service mounts only environment/, never
+tests, solution, checkpoints, or audit.
+
+License: MIT, with an explicit AI training and evaluation grant in
+LICENSE_AND_PROVENANCE.md.

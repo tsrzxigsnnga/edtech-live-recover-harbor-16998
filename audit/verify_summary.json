@@ -1,0 +1,16 @@
+{
+  "checks": {
+    "repro": true,
+    "nop_fails": true,
+    "reference_passes": true,
+    "alt_impl_passes": true,
+    "negative_controls": true,
+    "mutants": true,
+    "milestones": true,
+    "compliance": true,
+    "model_trial": true,
+    "sha256sums": true
+  },
+  "all_pass": true,
+  "finished_at": "2026-12-28T17:42:33.773079+00:00"
+}

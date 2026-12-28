@@ -1,0 +1,38 @@
+{
+  "milestones": [
+    {
+      "id": "M1",
+      "title": "Broken failover baseline and seeded dataset",
+      "depends_on": [],
+      "checkpoint": "checkpoints/m1",
+      "exit_criteria": "60 rooms, 4268 heartbeat rows, 36 recordings at seed 716998; nop suite fails"
+    },
+    {
+      "id": "M2",
+      "title": "Cycle safe shard routing",
+      "depends_on": [
+        "M1"
+      ],
+      "checkpoint": "checkpoints/m2",
+      "exit_criteria": "60 joins HTTP 200, zero 500, deterministic placement"
+    },
+    {
+      "id": "M3",
+      "title": "Heartbeat DLQ and dedup to lag zero",
+      "depends_on": [
+        "M2"
+      ],
+      "checkpoint": "checkpoints/m3",
+      "exit_criteria": "4000 accepted, 240 duplicates, 28 DLQ rows, lag 0"
+    },
+    {
+      "id": "M4",
+      "title": "Monotonic poll lock plus stitch and gap credits",
+      "depends_on": [
+        "M3"
+      ],
+      "checkpoint": "checkpoints/m4",
+      "exit_criteria": "16 unique ballots, reopen 409, contiguous timelines, ledger hash unchanged"
+    }
+  ]
+}

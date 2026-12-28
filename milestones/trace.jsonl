@@ -1,0 +1,4 @@
+{"duration_ms": 33, "finished_at": "2026-12-28T17:41:46.105808+00:00", "milestone": "M1", "note": "checkpoint materialized by original builder run", "started_at": "2026-12-28T17:41:46.072086+00:00", "steps": 1, "tokens": 0, "wait_ms": 0}
+{"duration_ms": 34, "finished_at": "2026-12-28T17:41:46.106269+00:00", "milestone": "M2", "note": "checkpoint materialized by original builder run", "started_at": "2026-12-28T17:41:46.072086+00:00", "steps": 2, "tokens": 0, "wait_ms": 0}
+{"duration_ms": 34, "finished_at": "2026-12-28T17:41:46.106606+00:00", "milestone": "M3", "note": "checkpoint materialized by original builder run", "started_at": "2026-12-28T17:41:46.072086+00:00", "steps": 3, "tokens": 0, "wait_ms": 0}
+{"duration_ms": 34, "finished_at": "2026-12-28T17:41:46.106913+00:00", "milestone": "M4", "note": "checkpoint materialized by original builder run", "started_at": "2026-12-28T17:41:46.072086+00:00", "steps": 4, "tokens": 0, "wait_ms": 0}

@@ -1,0 +1,8 @@
+{
+  "milestone": "M4",
+  "module_sha256": {
+    "quiz_poll_broker.py": "a8b66a14afa82839508f02a0c644bcffb961332262e19d951734f8e425b09fe3",
+    "recording_stitcher.py": "bb4b9aa5185fc306a92b594be5bbe7a00aee15a5678afb5ee5d13fb2518398f9"
+  },
+  "note": "Poll broker and stitcher recovered: monotonic close, append only credits."
+}

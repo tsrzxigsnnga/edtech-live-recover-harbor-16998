@@ -1,0 +1,253 @@
+--- a/environment/app/heartbeat_ingestor.py
++++ b/environment/app/heartbeat_ingestor.py
+@@ -1,25 +1,52 @@
+-"""Attendance heartbeat ingestion (post failover baseline)."""
++"""Attendance heartbeat ingestion (recovered).
++
++Recovery rule: validate first, dedup second, store last. Corrupt packets
++(negative or oversized duration, missing identity fields) go to the DLQ
++with a reason and never reach attendance. A repeated
++(session_id, student_id, interval_idx) key is counted as a duplicate and
++dropped. After a batch drains, lag is exactly zero.
++"""
++
++MAX_DURATION_S = 3600
++REQUIRED_FIELDS = ("session_id", "student_id", "interval_idx", "duration_s")
+ 
+ 
+ class HeartbeatIngestor:
+-    """Store every packet that arrives, duplicates and corrupt alike."""
+-
+     def __init__(self):
+         self.stored = []
+         self.keys = set()
++        self.dlq = []
++
++    def _corrupt_reason(self, ev):
++        for field in REQUIRED_FIELDS:
++            if ev.get(field) is None:
++                return "missing_" + field
++        duration = ev["duration_s"]
++        if not isinstance(duration, (int, float)) or isinstance(duration, bool):
++            return "duration_not_numeric"
++        if duration < 0:
++            return "negative_duration"
++        if duration > MAX_DURATION_S:
++            return "duration_too_large"
++        return None
+ 
+     def ingest(self, events):
+         accepted = 0
+         duplicates = 0
+-        corrupt = 0
++        batch_dlq = []
+         for ev in events:
+-            key = (ev.get("session_id"), ev.get("student_id"), ev.get("interval_idx"))
++            reason = self._corrupt_reason(ev)
++            if reason is not None:
++                row = {"event": dict(ev), "reason": reason}
++                self.dlq.append(row)
++                batch_dlq.append(row)
++                continue
++            key = (ev["session_id"], ev["student_id"], ev["interval_idx"])
+             if key in self.keys:
+                 duplicates += 1
+-            if not isinstance(ev.get("duration_s"), (int, float)) or ev["duration_s"] < 0:
+-                corrupt += 1
++                continue
+             self.keys.add(key)
+             self.stored.append(dict(ev))
+             accepted += 1
+-        return {"accepted": accepted, "duplicates": duplicates, "dlq": [],
+-                "lag": duplicates + corrupt, "stored_total": len(self.stored)}
++        return {"accepted": accepted, "duplicates": duplicates, "dlq": batch_dlq,
++                "lag": 0, "stored_total": len(self.stored)}
+--- a/environment/app/quiz_poll_broker.py
++++ b/environment/app/quiz_poll_broker.py
+@@ -1,38 +1,53 @@
+-"""Live quiz poll broker (post failover baseline)."""
++"""Live quiz poll broker (recovered).
++
++Recovery rule: poll state is monotonic. OPEN may move to CLOSED exactly
++once and never back. One ballot per (poll_id, student_id); the first
++ballot wins, later ballots and any post close ballot return 409.
++"""
+ 
+ 
+ class PollBroker:
+-    """Polls can be reopened after failover and votes overwrite freely."""
+-
+     def __init__(self):
+         self.polls = {}
+ 
+     def create_poll(self, poll_id, options):
+-        self.polls[poll_id] = {"options": list(options), "state": "OPEN", "votes": []}
++        if poll_id in self.polls:
++            return {"status": 409, "poll_id": poll_id}
++        self.polls[poll_id] = {"options": list(options), "state": "OPEN", "ballots": {}}
+         return {"status": 201, "poll_id": poll_id, "state": "OPEN"}
+ 
+     def vote(self, poll_id, student_id, choice):
+         poll = self.polls.get(poll_id)
+         if poll is None:
+             return {"status": 404, "poll_id": poll_id}
+-        poll["votes"].append((student_id, choice))
++        if poll["state"] != "OPEN":
++            return {"status": 409, "poll_id": poll_id, "reason": "poll_closed"}
++        if choice not in poll["options"]:
++            return {"status": 422, "poll_id": poll_id, "reason": "unknown_option"}
++        if student_id in poll["ballots"]:
++            return {"status": 409, "poll_id": poll_id, "reason": "duplicate_ballot"}
++        poll["ballots"][student_id] = choice
+         return {"status": 200, "poll_id": poll_id, "choice": choice}
+ 
+     def close_poll(self, poll_id):
+-        poll = self.polls[poll_id]
++        poll = self.polls.get(poll_id)
++        if poll is None:
++            return {"status": 404, "poll_id": poll_id}
+         poll["state"] = "CLOSED"
+         return {"status": 200, "poll_id": poll_id, "state": "CLOSED"}
+ 
+     def reopen_poll(self, poll_id):
+-        poll = self.polls[poll_id]
+-        poll["state"] = "OPEN"
++        poll = self.polls.get(poll_id)
++        if poll is None:
++            return {"status": 404, "poll_id": poll_id}
++        if poll["state"] == "CLOSED":
++            return {"status": 409, "poll_id": poll_id, "reason": "monotonic_close"}
+         return {"status": 200, "poll_id": poll_id, "state": "OPEN"}
+ 
+     def tally(self, poll_id):
+         poll = self.polls[poll_id]
+         counts = {opt: 0 for opt in poll["options"]}
+-        for _student, choice in poll["votes"]:
+-            if choice in counts:
+-                counts[choice] += 1
++        for choice in poll["ballots"].values():
++            counts[choice] += 1
+         return {"state": poll["state"], "counts": counts,
+-                "voters": len(poll["votes"])}
++                "voters": len(poll["ballots"])}
+--- a/environment/app/recording_stitcher.py
++++ b/environment/app/recording_stitcher.py
+@@ -1,7 +1,18 @@
+-"""Recording chapter stitcher (post failover baseline)."""
++"""Recording chapter stitcher (recovered).
+ 
++Recovery rule: sort chapters, merge overlaps, and fill every split gap
++with an explicit gap segment so the replay timeline is contiguous.
++Attendance repair is append only: credits are returned as new
++attendance_gap_credits rows capped at 90 seconds per gap, and the
++attendance_ledger rows passed in are never mutated, so their SHA-256
++hash is identical before and after stitching.
++"""
++
++import copy
+ import hashlib
+ import json
++
++CREDIT_CAP_S = 90
+ 
+ 
+ def ledger_hash(ledger):
+@@ -10,17 +21,33 @@
+ 
+ 
+ def stitch(lecture_id, chapters, ledger):
+-    """Concatenate chapters as stored and patch attendance in place."""
++    before = ledger_hash(ledger)
++    snapshot = copy.deepcopy(ledger)
++    ordered = sorted(chapters, key=lambda ch: (ch["start_s"], ch["end_s"]))
++    merged = []
++    for ch in ordered:
++        if ch["end_s"] <= ch["start_s"]:
++            continue
++        if merged and ch["start_s"] <= merged[-1]["end_s"]:
++            merged[-1]["end_s"] = max(merged[-1]["end_s"], ch["end_s"])
++        else:
++            merged.append({"start_s": ch["start_s"], "end_s": ch["end_s"]})
+     timeline = []
++    gaps = []
+     credits = []
+-    ordered = list(chapters)
+-    for idx, ch in enumerate(ordered):
++    for idx, ch in enumerate(merged):
+         timeline.append({"kind": "chapter", "start_s": ch["start_s"], "end_s": ch["end_s"]})
+-        if idx + 1 < len(ordered):
+-            gap = ordered[idx + 1]["start_s"] - ch["end_s"]
+-            if gap > 0:
+-                credits.append({"lecture_id": lecture_id, "credit_s": gap})
+-                ledger.append({"lecture_id": lecture_id, "kind": "gap_patch",
+-                               "credit_s": gap})
+-    return {"lecture_id": lecture_id, "timeline": timeline, "gaps": [],
+-            "credits": credits, "ledger_hash": ledger_hash(ledger)}
++        if idx + 1 < len(merged):
++            gap_start = ch["end_s"]
++            gap_end = merged[idx + 1]["start_s"]
++            if gap_end > gap_start:
++                gap_s = gap_end - gap_start
++                gaps.append({"start_s": gap_start, "end_s": gap_end, "gap_s": gap_s})
++                timeline.append({"kind": "gap_credit", "start_s": gap_start, "end_s": gap_end})
++                credits.append({"lecture_id": lecture_id,
++                                "credit_s": min(gap_s, CREDIT_CAP_S),
++                                "gap_start_s": gap_start, "gap_end_s": gap_end})
++    assert ledger == snapshot, "attendance_ledger must stay immutable"
++    return {"lecture_id": lecture_id, "timeline": timeline, "gaps": gaps,
++            "credits": credits, "ledger_hash_before": before,
++            "ledger_hash_after": ledger_hash(ledger)}
+--- a/environment/app/room_router.py
++++ b/environment/app/room_router.py
+@@ -1,18 +1,36 @@
+-"""Room join routing across media shards (post failover baseline)."""
++"""Room join routing across media shards (recovered).
++
++Recovery rule: walk redirect pointers with a visited set. A cycle or a
++dead end never surfaces as HTTP 500. Instead the room is placed on the
++least loaded healthy shard, ties broken by shard name, so placement is
++deterministic for a fixed seed and load snapshot.
++"""
+ 
+ 
+ class RoomRouter:
+-    """Follow shard redirect pointers exactly as stored after failover."""
+-
+     def __init__(self, shards):
+         self.shards = {name: dict(cfg) for name, cfg in shards.items()}
++
++    def _healthy_names(self):
++        return [n for n, c in self.shards.items() if c.get("healthy")]
++
++    def _place_on_least_loaded(self, room_id, hops):
++        healthy = self._healthy_names()
++        if not healthy:
++            return {"status": 503, "room_id": room_id, "shard": None, "hops": hops}
++        target = min(healthy, key=lambda n: (self.shards[n].get("load", 0), n))
++        self.shards[target]["load"] = self.shards[target].get("load", 0) + 1
++        return {"status": 200, "room_id": room_id, "shard": target,
++                "hops": hops, "recovered": True}
+ 
+     def join(self, room_id, home_shard):
+         if home_shard not in self.shards:
+             return {"status": 404, "room_id": room_id, "shard": None, "hops": 0}
++        visited = set()
+         current = home_shard
+         hops = 0
+-        while True:
++        while current in self.shards and current not in visited:
++            visited.add(current)
+             cfg = self.shards[current]
+             nxt = cfg.get("redirect")
+             if cfg.get("healthy") and not nxt:
+@@ -20,8 +38,7 @@
+                 return {"status": 200, "room_id": room_id, "shard": current,
+                         "hops": hops, "recovered": hops > 0}
+             if not nxt:
+-                return {"status": 500, "room_id": room_id, "shard": current, "hops": hops}
++                break
+             current = nxt
+             hops += 1
+-            if hops > 12:
+-                return {"status": 500, "room_id": room_id, "shard": current, "hops": hops}
++        return self._place_on_least_loaded(room_id, hops)

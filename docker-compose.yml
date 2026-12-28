@@ -1,0 +1,28 @@
+services:
+  app:
+    build: .
+    mem_limit: 1500m
+    cpus: 2.0
+    environment:
+      PYTHONPATH: /task/environment
+      DATABASE_URL: postgresql://classroom:classroom@db:5432/classroom
+    volumes:
+      - ./environment:/task/environment:ro
+    networks:
+      - internal_net
+    depends_on:
+      - db
+  db:
+    image: postgres:16-alpine
+    mem_limit: 512m
+    environment:
+      POSTGRES_USER: classroom
+      POSTGRES_PASSWORD: classroom
+      POSTGRES_DB: classroom
+    volumes:
+      - ./environment/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+    networks:
+      - internal_net
+networks:
+  internal_net:
+    internal: true

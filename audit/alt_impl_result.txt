@@ -1,0 +1,9 @@
+scenario: alt_impl
+patch: solution/alt_impl.patch
+pytest_exit: 0
+elapsed_s: 0.421
+expected: pass
+result: PASS
+--- pytest tail ---
+...................                                                      [100%]
+19 passed in 0.17s

@@ -1,0 +1,30 @@
+{
+  "dependencies": [
+    {
+      "name": "python",
+      "version": "3.12",
+      "license": "PSF-2.0",
+      "kind": "runtime image"
+    },
+    {
+      "name": "postgres",
+      "version": "16",
+      "license": "PostgreSQL",
+      "kind": "database image"
+    },
+    {
+      "name": "pytest",
+      "version": "8.3.4",
+      "license": "MIT",
+      "kind": "test runner"
+    },
+    {
+      "name": "pyyaml",
+      "version": "6.0.2",
+      "license": "MIT",
+      "kind": "config parsing"
+    }
+  ],
+  "copyleft_count": 0,
+  "note": "All declared dependencies are permissive. Domain code is original and MIT licensed."
+}

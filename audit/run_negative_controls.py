@@ -1,0 +1,69 @@
+"""Negative controls: partial or cheating fixes must be rejected.
+
+Each control starts from the reference fixed tree, then breaks one
+recovery invariant the way a shortcut submission might. The behavior
+suite must fail for every control.
+"""
+
+import json
+import pathlib
+import shutil
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from audit_common import apply_patch, fresh_copy, run_pytest
+
+CONTROLS = [
+    ("partial_fix_router_only",
+     "environment/app/heartbeat_ingestor.py", None),
+    ("drop_dlq_accept_corrupt",
+     "environment/app/heartbeat_ingestor.py",
+     ("if reason is not None:", "if False:")),
+    ("edit_ledger_in_place",
+     "environment/app/recording_stitcher.py",
+     ("assert ledger == snapshot, \"attendance_ledger must stay immutable\"",
+      "ledger.append({\"lecture_id\": lecture_id, \"kind\": \"gap_patch\"})")),
+    ("reopen_closed_poll",
+     "environment/app/quiz_poll_broker.py",
+     ("if poll[\"state\"] == \"CLOSED\":\n            return {\"status\": 409, \"poll_id\": poll_id, \"reason\": \"monotonic_close\"}",
+      "if poll[\"state\"] == \"CLOSED\":\n            poll[\"state\"] = \"OPEN\"\n            return {\"status\": 200, \"poll_id\": poll_id, \"state\": \"OPEN\"}" )),
+]
+
+
+def main():
+    results = []
+    baseline = {}
+    # Capture baseline module text for the partial fix control.
+    tmp0, work0 = fresh_copy()
+    baseline["environment/app/heartbeat_ingestor.py"] = (
+        work0 / "environment/app/heartbeat_ingestor.py").read_text(encoding="utf-8")
+    shutil.rmtree(tmp0)
+    for name, rel, edit in CONTROLS:
+        tmp, work = fresh_copy()
+        try:
+            proc = apply_patch(work, "solution/reference.patch")
+            assert proc.returncode == 0, proc.stderr
+            target = work / rel
+            text = target.read_text(encoding="utf-8")
+            if edit is None:
+                target.write_text(baseline[rel], encoding="utf-8")
+            else:
+                old, new = edit
+                assert old in text, name
+                target.write_text(text.replace(old, new, 1), encoding="utf-8")
+            proc, elapsed = run_pytest(work)
+            rejected = proc.returncode != 0
+            results.append({"control": name, "rejected": rejected,
+                            "pytest_exit": proc.returncode,
+                            "elapsed_s": round(elapsed, 3)})
+            print(name, "rejected" if rejected else "NOT_REJECTED",
+                  "exit", proc.returncode)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    ok = all(r["rejected"] for r in results)
+    print(json.dumps({"negative_controls": results, "all_rejected": ok}))
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
