@@ -1,0 +1,10 @@
+live equivalent validation on this workstation (no Docker available)
+postgres: PostgreSQL 16.2 local cluster over TCP, DDL from db/init/001_schema.sql applied with ON_ERROR_STOP, exit 0, 17 public tables
+cache: redis-compatible TCP server on localhost (fakeredis TcpFakeServer), redis-py client over TCP
+note: the local cache server does not implement INFO stats counters, so the INFO growth assertion was relaxed only in throwaway local copies; the shipped live test keeps the strict total_commands_processed growth check for the real redis:7.2-alpine compose service
+nop live: exit 1, 2 failed (recover HTTP 500 on heartbeat check constraint, join HTTP 500)
+oracle live: exit 0, 2 passed
+alt live: exit 0, 2 passed
+health in all scenarios: postgres true, redis true, status ok
+compose live run: not executed on this workstation, no docker or compose command present
+result: PASS for local equivalent, compose run remains for host

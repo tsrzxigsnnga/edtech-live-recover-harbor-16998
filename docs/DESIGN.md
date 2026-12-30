@@ -67,7 +67,7 @@ clients, recordings, and ledger rows. Dataset SHA-256 is checked twice
 in audit/repro_hashes.txt. In process ceilings are 500 ms for 60 joins
 and 1000 ms for 4268 heartbeat rows; measured medians are two orders
 of magnitude below the ceilings, recorded in audit/perf_report.json.
-Compose caps the app at 1.5 GB and 2 vCPU on an internal only network.
+Compose caps the api at 1.5 GB and 2 vCPU on an internal bridge network.
 
 ## What a shortcut submission loses
 
@@ -79,3 +79,36 @@ mutants, spanning placement, dedup, quarantine, ballot monotonicity,
 credit caps, idempotent retry, atomic rollback, and boundary
 validation, must all be detected by the suite, so weakening any one
 bound is visible in grading rather than silently absorbed.
+
+## Supporting platform modules
+
+The baseline backend carries the supporting subsystems a production
+classroom service needs beside the four recovery modules: settings
+with validated bounds, domain errors, clocks and deadlines,
+canonical serialization, metrics, a hash chained audit log, lock
+striping, idempotency keys, deterministic retry schedules, field
+shape reports, shard and poll registries, attendance and quarantine
+stores, chapter catalogs, ledger books, health reporting, session
+directory, and summary reporting. The service pass wires these into
+routing, ingestion, poll, and stitch phases. Both recovery
+implementations reuse the supporting modules while keeping their
+own placement, intake, ballot, and stitch mechanisms distinct, and
+the platform suites in tests/test_platform_modules.py pin the
+supporting contracts independently of either implementation.
+
+The solve entry point applies the reference patch by default, the
+alternative patch under ALT=1, and either patch to an explicit
+target directory, using a small diff applier so it runs in a bare
+offline container. Compose runs PostgreSQL 16.4 and Redis 7.2
+beside the api service on one internal bridge network with
+healthchecks on db, cache, and api. The application writes through
+pg8000 and redis-py, locked in requirements.lock, and serves HTTP
+through ThreadingHTTPServer with callbacks injected from the service
+entry point, so the alternative implementation changes HTTP behavior
+exactly as it changes library behavior. The image packages only
+requirements.lock, environment/, db/init/, fixtures/, and
+instruction.md. The verify service mounts the grader material read
+only and runs the full suite with REQUIRE_LIVE_INFRA=1, where the
+live integration tests check landed Postgres rows, Redis keys and
+TTL, command counter growth, and HTTP round trips with native
+drivers, independent of application gateway code.

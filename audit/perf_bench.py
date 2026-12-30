@@ -1,7 +1,7 @@
 """Measured latency and throughput bench for the recovered modules.
 
 Runs the reference patched tree in a temp copy, 20 repetitions each,
-and writes audit/perf_report.json with median, p95, and max. Numbers
+and writes perf_report.json with median, p95, and max. Numbers
 are measured on the current machine, never estimated.
 """
 
@@ -15,7 +15,8 @@ import sys
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from audit_common import ROOT, apply_patch, fresh_copy
+from audit_common import apply_patch, fresh_copy, offline_env
+from audit_common import parse_out_dir
 
 BENCH = """
 import copy, json, statistics, sys, threading, time
@@ -83,13 +84,14 @@ print(json.dumps({'ingest_4268_rows': stats(ingest_ms),
 """
 
 
-def main():
+def main(argv=None):
+    out_dir = parse_out_dir(sys.argv[1:] if argv is None else argv)
     tmp, work = fresh_copy()
     try:
         proc = apply_patch(work, "solution/reference.patch")
         assert proc.returncode == 0, proc.stderr
         proc = subprocess.run([sys.executable, "-c", BENCH], cwd=work,
-                              capture_output=True, text=True)
+                              capture_output=True, text=True, env=offline_env())
         assert proc.returncode == 0, proc.stderr
         report = json.loads(proc.stdout.strip())
         report["ceilings"] = {"ingest_4268_rows_ms": 1000, "route_60_rooms_ms": 500,
@@ -100,7 +102,7 @@ def main():
             and report["route_60_rooms"]["p95_ms"] < 500
             and report["concurrent_route_60_rooms"]["p95_ms"] < 500
             and report["concurrent_vote_64_clients"]["p95_ms"] < 500)
-        (ROOT / "audit" / "perf_report.json").write_text(
+        (out_dir / "perf_report.json").write_text(
             json.dumps(report, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(report))
         return 0 if report["within_ceilings"] else 1

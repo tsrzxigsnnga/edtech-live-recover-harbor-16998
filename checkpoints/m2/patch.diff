@@ -1,42 +1,62 @@
 diff --git a/environment/app/room_router.py b/environment/app/room_router.py
-index 6c34a84..de0298c 100644
+index 484a80b..ea9f6d6 100644
 --- a/environment/app/room_router.py
 +++ b/environment/app/room_router.py
-@@ -1,27 +1,71 @@
--"""Room join routing across media shards (post failover baseline)."""
-+"""Room join routing across media shards (recovered).
+@@ -1,29 +1,41 @@
+ """Room join routing across media shards.
  
+-A join request names a room and its home shard. The router walks
+-the redirect map stored for the fleet, records each placement in an
+-audit trail, and keeps per shard load counters current so operator
+-reports can describe where rooms landed during a lecture."""
 +Recovery rule: walk redirect pointers with a visited set. A cycle or a
 +dead end never surfaces as HTTP 500. Instead the room is placed on the
 +least loaded healthy shard, ties broken by shard name, so placement is
 +deterministic for a fixed seed and load snapshot.
- 
--class RoomRouter:
--    """Follow shard redirect pointers exactly as stored after failover."""
++
 +Concurrency and retry rule: one lock serializes placement, and a room
 +that already joined replays its original placement without a second
 +load increment. A failed join (unknown shard, fleet down, malformed
 +room id) records nothing, so the same room can retry cleanly once the
-+fleet recovers.
-+"""
++fleet recovers. Placements are mirrored into the shard registry
++reports, the metrics registry, and the audit trail."""
 +
 +import threading
  
-+
-+class RoomRouter:
+ from .audit_log import AuditLog
+ from .metrics import MetricsRegistry
+ from .shard_registry import ShardRegistry
+ 
+-MAX_REDIRECT_HOPS = 12
+-
+ 
+ class RoomRouter:
+-    """Place rooms on media shards using the stored redirect map."""
+-
      def __init__(self, shards):
          self.shards = {name: dict(cfg) for name, cfg in shards.items()}
+         self.registry = ShardRegistry(self.shards)
+         self.metrics = MetricsRegistry()
+         self.audit = AuditLog()
+         self.join_log = []
 +        self._lock = threading.Lock()
 +        self._placements = {}
 +
 +    def _healthy_names(self):
 +        return [n for n, c in self.shards.items() if c.get("healthy")]
-+
-+    def load_snapshot(self):
+ 
+     def load_snapshot(self):
+-        return self.registry.load_snapshot()
 +        with self._lock:
 +            return {name: cfg.get("load", 0)
 +                    for name, cfg in sorted(self.shards.items())}
-+
+ 
+     def shard_report(self):
+         report = self.registry.health_report()
+@@ -46,25 +58,43 @@ class RoomRouter:
+             "shard": result["shard"], "hops": result["hops"]})
+         return result
+ 
 +    def _place_on_least_loaded(self, room_id, hops):
 +        healthy = self._healthy_names()
 +        if not healthy:
@@ -45,10 +65,11 @@ index 6c34a84..de0298c 100644
 +        self.shards[target]["load"] = self.shards[target].get("load", 0) + 1
 +        return {"status": 200, "room_id": room_id, "shard": target,
 +                "hops": hops, "recovered": True}
- 
++
      def join(self, room_id, home_shard):
 -        if home_shard not in self.shards:
--            return {"status": 404, "room_id": room_id, "shard": None, "hops": 0}
+-            return self._record({"status": 404, "room_id": room_id,
+-                                 "shard": None, "hops": 0})
 -        current = home_shard
 -        hops = 0
 -        while True:
@@ -56,14 +77,17 @@ index 6c34a84..de0298c 100644
 -            nxt = cfg.get("redirect")
 -            if cfg.get("healthy") and not nxt:
 -                cfg["load"] = cfg.get("load", 0) + 1
--                return {"status": 200, "room_id": room_id, "shard": current,
--                        "hops": hops, "recovered": hops > 0}
+-                return self._record({
+-                    "status": 200, "room_id": room_id, "shard": current,
+-                    "hops": hops, "recovered": hops > 0})
 -            if not nxt:
--                return {"status": 500, "room_id": room_id, "shard": current, "hops": hops}
+-                return self._record({"status": 500, "room_id": room_id,
+-                                     "shard": current, "hops": hops})
 -            current = nxt
 -            hops += 1
--            if hops > 12:
--                return {"status": 500, "room_id": room_id, "shard": current, "hops": hops}
+-            if hops > MAX_REDIRECT_HOPS:
+-                return self._record({"status": 500, "room_id": room_id,
+-                                     "shard": current, "hops": hops})
 +        if not isinstance(room_id, str) or not room_id:
 +            return {"status": 422, "room_id": room_id, "shard": None, "hops": 0}
 +        with self._lock:
@@ -93,4 +117,4 @@ index 6c34a84..de0298c 100644
 +                result = self._place_on_least_loaded(room_id, hops)
 +            if result["status"] == 200:
 +                self._placements[room_id] = dict(result)
-+            return result
++            return self._record(result)

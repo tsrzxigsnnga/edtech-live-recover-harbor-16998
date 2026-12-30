@@ -1,4 +1,3 @@
-compliance scan over: requirements.txt, Dockerfile, docker-compose.yml, task.yaml
-declared dependencies: 4
-banned license or package hits: 0
+compliance scan: V3 live infrastructure contract
+violations: 0
 result: PASS

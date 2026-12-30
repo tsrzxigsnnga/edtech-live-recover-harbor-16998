@@ -1,13 +1,9 @@
-"""Standard library test runner for the behavior and integrity suites.
+"""Standard library test runner for the suites in tests/.
 
-The suites in tests/ are plain no argument test functions with no
-fixtures, so they run identically under pytest and under this runner.
-audit_common prefers pytest when it is installed for the current
-interpreter and falls back to this runner otherwise, which keeps
-``bash audit/verify_all.sh`` working on a bare Python 3 install with
-no network and no package install step. Every test function is really
-executed; a failure prints the test id and the exception, and the exit
-code is nonzero when any test fails or none are collected.
+The suites are plain no argument test functions, so they run
+identically under pytest and under this runner. Live integration
+tests raise a skip exception when no infra is configured, which this
+runner reports as skipped rather than passed or failed.
 """
 
 import importlib.util
@@ -16,6 +12,7 @@ import pathlib
 import sys
 import time
 import traceback
+import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -29,12 +26,11 @@ def load_module(path):
 
 
 def main():
-    # Mirror tests/conftest.py: environment/ holds the app package and
-    # the seed module the suites import.
     sys.path.insert(0, str(ROOT / "environment"))
     sys.path.insert(0, str(ROOT))
     started = time.perf_counter()
     passed = 0
+    skipped = 0
     failures = []
     for path in sorted((ROOT / "tests").glob("test_*.py")):
         module = load_module(path)
@@ -49,24 +45,32 @@ def main():
                 continue
             try:
                 obj()
-            except BaseException:  # noqa: BLE001 - report, then continue
-                failures.append((path.name, name,
-                                 traceback.format_exc(limit=3).strip()))
+            except unittest.SkipTest:
+                skipped += 1
+            except BaseException:
+                # pytest.skip raises a Skipped exception class that is
+                # not unittest.SkipTest; recognize it by name.
+                if type(sys.exc_info()[1]).__name__ == "Skipped":
+                    skipped += 1
+                else:
+                    failures.append(
+                        (path.name, name,
+                         traceback.format_exc(limit=3).strip()))
             else:
                 passed += 1
     elapsed = time.perf_counter() - started
     for file_name, name, detail in failures:
         print("FAILED tests/%s::%s" % (file_name, name))
         print(detail)
-    total = passed + len(failures)
+    total = passed + skipped + len(failures)
     if total == 0:
         print("no tests collected")
         return 2
     if failures:
-        print("%d failed, %d passed in %.2fs"
-              % (len(failures), passed, elapsed))
+        print("%d failed, %d passed, %d skipped in %.2fs"
+              % (len(failures), passed, skipped, elapsed))
         return 1
-    print("%d passed in %.2fs" % (passed, elapsed))
+    print("%d passed, %d skipped in %.2fs" % (passed, skipped, elapsed))
     return 0
 
 

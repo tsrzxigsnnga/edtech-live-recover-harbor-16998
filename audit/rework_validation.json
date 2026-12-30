@@ -1,0 +1,37 @@
+{
+  "all_pass": true,
+  "checks": {
+    "compliance_clean": true,
+    "duplicate_line_rate_at_most_020": true,
+    "live_integration_present": true,
+    "no_fake_trial_artifacts": true,
+    "patch_similarity_below_045": true,
+    "patches_apply_clean": true,
+    "runtime_coverage_complete": true,
+    "single_db_init_sql": true,
+    "src_bytes_at_least_55000": true,
+    "src_files_at_least_14": true,
+    "zero_duplicate_files": true,
+    "zero_orphan_modules": true,
+    "zero_spoiler_hits": true
+  },
+  "checks_passed": 13,
+  "checks_total": 13,
+  "compliance_violations": [],
+  "duplicate_files": [],
+  "duplicate_line_rate": 0.1576,
+  "orphan_modules": [],
+  "patch_apply_check_exits": {
+    "alt_impl.patch": 0,
+    "reference.patch": 0
+  },
+  "patch_similarity": 0.1234,
+  "spoiler_hits": [],
+  "sql_files": [
+    "db/init/001_schema.sql"
+  ],
+  "src_bytes": 117227,
+  "src_files": 30,
+  "unexecuted_modules": [],
+  "version": "3.0.0"
+}

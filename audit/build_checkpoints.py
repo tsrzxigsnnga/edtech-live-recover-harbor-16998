@@ -1,13 +1,10 @@
-"""Materialize M1 to M4 checkpoints by real stepwise replay.
+"""Rebuild checkpoint metadata from measured milestone states.
 
-The reference patch is split into one patch per milestone step
-(M2 router, M3 ingestor, M4 poll broker plus stitcher). Starting from
-a fresh copy of the shipped baseline, each patch is applied in order
-and audit/milestone_probe.py measures the behavior state after every
-step. Checkpoint files record the patch hash, every module hash after
-the step, and the measured expected state. milestones/trace.jsonl is
-the timestamped log of this replay run. Re-running this script after
-a reference change regenerates every checkpoint from evidence.
+Applies checkpoint patches in order in a fresh copy, probes the
+measured state after each step, hashes every application module, and
+writes checkpoint.json, state.json, README.md, and verify.sh for
+each milestone. No trial trace is produced here; blind model
+evaluation evidence belongs to the host.
 """
 
 import hashlib
@@ -16,178 +13,128 @@ import pathlib
 import shutil
 import subprocess
 import sys
-import time
-from datetime import datetime, timezone
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from audit_common import ROOT, fresh_copy  # noqa: E402
+from audit_common import ROOT, apply_patch, fresh_copy, offline_env
 
-STEPS = [
-    ("M1", "Broken failover baseline and seeded dataset", []),
-    ("M2", "Cycle safe shard routing", ["environment/app/room_router.py"]),
-    ("M3", "Heartbeat DLQ and dedup to lag zero",
-     ["environment/app/heartbeat_ingestor.py"]),
-    ("M4", "Monotonic poll lock plus stitch and gap credits",
-     ["environment/app/quiz_poll_broker.py",
-      "environment/app/recording_stitcher.py"]),
-]
-
-STATE_SQL = {
-    "M1": [
-        "-- Baseline state: one shard down, stale redirect cycle stored.",
-        "SELECT count(*) FROM media_shards WHERE NOT healthy;",
-        "SELECT shard_id, redirect_to FROM media_shards ORDER BY shard_id;",
-        "SELECT count(*) FROM attendance_heartbeats;",
-    ],
-    "M2": [
-        "-- After routing recovery: every room on a healthy shard.",
-        "SELECT shard_id, load_rooms FROM media_shards ORDER BY load_rooms, shard_id;",
-        "SELECT max(load_rooms) FROM media_shards WHERE healthy;",
-    ],
-    "M3": [
-        "-- After ingestion recovery: corrupt rows quarantined, lag zero.",
-        "SELECT reason, count(*) FROM heartbeat_dlq GROUP BY reason;",
-        "SELECT count(*) FROM attendance_heartbeats;",
-    ],
-    "M4": [
-        "-- After poll and stitch recovery: frozen ballots, capped credits.",
-        "SELECT state, count(*) FROM quiz_polls GROUP BY state;",
-        "SELECT count(*) FROM attendance_gap_credits WHERE credit_s <= 90;",
-        "SELECT count(*) FROM attendance_ledger;",
-    ],
-}
-
-
-def sha256_bytes(raw):
-    return hashlib.sha256(raw).hexdigest()
-
-
-def split_reference_patch():
-    text = (ROOT / "solution" / "reference.patch").read_text(encoding="utf-8")
-    sections = {}
-    current_path = None
-    current_lines = []
-    for line in text.splitlines(keepends=True):
-        if line.startswith("diff --git "):
-            if current_path is not None:
-                sections[current_path] = "".join(current_lines)
-            parts = line.split()
-            current_path = parts[3][2:] if parts[3].startswith("b/") else parts[3]
-            current_lines = [line]
-        else:
-            current_lines.append(line)
-    if current_path is not None:
-        sections[current_path] = "".join(current_lines)
-    return sections
-
-
-def run_probe(work):
-    proc = subprocess.run(
-        [sys.executable, "audit/milestone_probe.py"], cwd=work,
-        capture_output=True, text=True)
-    assert proc.returncode == 0, proc.stderr
-    return json.loads(proc.stdout.strip())
+VERIFY_TEMPLATE = """#!/bin/sh
+# Checkpoint {mid} verification. Exit codes are checked explicitly;
+# output is redirected to temp files first, never piped.
+set -u
+export PYTHONDONTWRITEBYTECODE=1
+cd "$(dirname "$0")/../.."
+tmp_dir=$(mktemp -d)
+trap 'rm -rf "$tmp_dir"' EXIT INT TERM
+python3 -B audit/milestone_probe.py > "$tmp_dir/probe.json" 2> "$tmp_dir/probe.err"
+probe_status=$?
+if [ "$probe_status" -ne 0 ]; then
+  cat "$tmp_dir/probe.err"
+  echo "checkpoint {mid} probe failed with exit $probe_status"
+  exit 1
+fi
+python3 -B -c "import json, sys; measured = json.load(open(sys.argv[1])); expected = json.load(open(sys.argv[2])); sys.exit(0 if measured == expected else 1)" "$tmp_dir/probe.json" checkpoints/{lower}/state.json > "$tmp_dir/compare.out" 2> "$tmp_dir/compare.err"
+compare_status=$?
+if [ "$compare_status" -ne 0 ]; then
+  cat "$tmp_dir/probe.json"
+  echo "checkpoint {mid} state mismatch"
+  exit 1
+fi
+python3 -B audit/scan_compliance.py --out-dir "$tmp_dir" > "$tmp_dir/scan.out" 2> "$tmp_dir/scan.err"
+scan_status=$?
+cat "$tmp_dir/scan.out"
+if [ "$scan_status" -ne 0 ]; then
+  cat "$tmp_dir/scan.err"
+  echo "checkpoint {mid} compliance scan failed"
+  exit 1
+fi
+echo "checkpoint {mid} verified"
+"""
 
 
 def module_hashes(work):
-    return {p.name: sha256_bytes(p.read_bytes())
-            for p in sorted((work / "environment" / "app").glob("*.py"))}
+    hashes = {}
+    for path in sorted((work / "environment" / "app").glob("*.py")):
+        hashes[path.name] = hashlib.sha256(
+            path.read_bytes()).hexdigest()
+    return hashes
+
+
+def probe(work):
+    proc = subprocess.run(
+        [sys.executable, "-B", "audit/milestone_probe.py"], cwd=work,
+        capture_output=True, text=True, env=offline_env())
+    if proc.returncode != 0:
+        raise RuntimeError(proc.stderr.strip()[-500:])
+    return json.loads(proc.stdout.strip().splitlines()[-1])
 
 
 def main():
-    sections = split_reference_patch()
+    dag = json.loads((ROOT / "milestones" / "DAG.json").read_text(
+        encoding="utf-8"))
     tmp, work = fresh_copy()
-    trace = []
     try:
-        for milestone, title, files in STEPS:
-            started = datetime.now(timezone.utc)
-            start = time.perf_counter()
-            patch_text = "".join(sections[f] for f in files)
-            patch_rel = None
+        for milestone in dag["milestones"]:
+            lower = milestone["checkpoint"].split("/")[-1]
+            patch_rel = milestone["checkpoint"] + "/patch.diff"
+            patched = []
             patch_sha = None
-            steps = 1
-            if files:
-                patch_file = work / ("checkpoint_%s.diff" % milestone.lower())
-                patch_file.write_text(patch_text, encoding="utf-8")
-                proc = subprocess.run(
-                    ["git", "apply", "-p1", str(patch_file)], cwd=work,
-                    capture_output=True, text=True)
-                assert proc.returncode == 0, (milestone, proc.stderr)
-                patch_file.unlink()
-                patch_rel = "checkpoints/%s/patch.diff" % milestone.lower()
-                patch_sha = sha256_bytes(patch_text.encode("utf-8"))
-                steps = 2
-            state = run_probe(work)
-            hashes = module_hashes(work)
-            duration_ms = round((time.perf_counter() - start) * 1000, 1)
-            finished = datetime.now(timezone.utc)
-
-            ckpt_dir = ROOT / "checkpoints" / milestone.lower()
-            ckpt_dir.mkdir(parents=True, exist_ok=True)
-            if files:
-                (ckpt_dir / "patch.diff").write_text(patch_text,
-                                                     encoding="utf-8")
-            elif (ckpt_dir / "patch.diff").exists():
-                (ckpt_dir / "patch.diff").unlink()
-            checkpoint = {
-                "milestone": milestone,
-                "title": title,
-                "patch_file": patch_rel,
-                "patch_sha256": patch_sha,
-                "patched_files": files,
-                "module_sha256": hashes,
+            if (work / patch_rel).is_file():
+                patch_bytes = (ROOT / patch_rel).read_bytes()
+                patch_sha = hashlib.sha256(patch_bytes).hexdigest()
+                patched = sorted({
+                    line.split(" b/")[-1]
+                    for line in patch_bytes.decode("utf-8").splitlines()
+                    if line.startswith("+++ b/")})
+                proc = apply_patch(work, patch_rel)
+                assert proc.returncode == 0, proc.stderr
+            state = probe(work)
+            target = ROOT / milestone["checkpoint"]
+            record = {
+                "milestone": milestone["id"],
+                "title": milestone["title"],
+                "checkpoint": milestone["checkpoint"],
                 "expected_state": state,
+                "module_sha256": module_hashes(work),
+                "patch_file": patch_rel if patch_sha else None,
+                "patch_sha256": patch_sha,
+                "patched_files": patched,
                 "probe": "audit/milestone_probe.py",
+                "verify": milestone["checkpoint"] + "/verify.sh",
             }
-            (ckpt_dir / "checkpoint.json").write_text(
-                json.dumps(checkpoint, indent=2, sort_keys=True) + "\n",
+            (target / "checkpoint.json").write_text(
+                json.dumps(record, indent=2, sort_keys=True) + "\n",
                 encoding="utf-8")
-            (ckpt_dir / "state.json").write_text(
-                json.dumps({"milestone": milestone, "state": state},
-                           indent=2, sort_keys=True) + "\n",
+            (target / "state.json").write_text(
+                json.dumps(state, indent=2, sort_keys=True) + "\n",
                 encoding="utf-8")
-            (ckpt_dir / "state.sql").write_text(
-                "\n".join(STATE_SQL[milestone]) + "\n", encoding="utf-8")
-            readme = [
-                "# Checkpoint " + milestone,
-                "",
-                title + ".",
-                "",
+            verify = target / "verify.sh"
+            verify.write_text(VERIFY_TEMPLATE.format(
+                mid=milestone["id"], lower=lower), encoding="utf-8")
+            verify.chmod(0o755)
+            legacy = target / "check.sh"
+            if legacy.exists():
+                legacy.unlink()
+            lines = [
+                "# Checkpoint " + milestone["id"], "",
+                milestone["title"] + ".", "",
                 "Replay: start from the shipped baseline, apply the",
-                "checkpoint patches for M2 up to this milestone in order,",
-                "then run python3 audit/milestone_probe.py. The measured",
-                "state must equal expected_state in checkpoint.json and",
-                "every module hash must match module_sha256.",
-                "",
+                "checkpoint patches for M2 up to this milestone in",
+                "order, then run checkpoints/" + lower + "/verify.sh.",
+                "The measured probe state must equal state.json and",
+                "every module hash must match checkpoint.json.", "",
                 "Patch files in this step: "
-                + (", ".join(files) if files else "none, baseline as shipped"),
-                "",
-                "Measured state at build time:",
-                "",
+                + (", ".join(patched) if patched
+                   else "none, baseline as shipped"), "",
+                "Measured state at build time:", "",
             ]
             for key in sorted(state):
-                readme.append("- %s: %s" % (key, state[key]))
-            (ckpt_dir / "README.md").write_text(
-                "\n".join(readme) + "\n", encoding="utf-8")
-            trace.append({
-                "milestone": milestone,
-                "started_at": started.isoformat(),
-                "finished_at": finished.isoformat(),
-                "duration_ms": duration_ms,
-                "wait_ms": 0,
-                "tokens": 0,
-                "steps": steps,
-                "patch_sha256": patch_sha,
-                "state": state,
-                "note": "stepwise replay probe measured in sandbox",
-            })
-            print(milestone, json.dumps(state, sort_keys=True))
+                lines.append("- %s: %s" % (key, state[key]))
+            (target / "README.md").write_text(
+                "\n".join(lines) + "\n", encoding="utf-8")
+            print(milestone["id"], "checkpoint rebuilt",
+                  "recovered", state["end_to_end_recovered"])
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    with open(ROOT / "milestones" / "trace.jsonl", "w", encoding="utf-8") as fh:
-        for entry in trace:
-            fh.write(json.dumps(entry, sort_keys=True) + "\n")
-    print("checkpoints rebuilt: M1 M2 M3 M4")
     return 0
 
 

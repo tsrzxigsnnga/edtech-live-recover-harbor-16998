@@ -1,0 +1,4 @@
+reference_apply_check_exit: 0
+alt_apply_check_exit: 0
+patch_similarity: 0.1234
+result: PASS

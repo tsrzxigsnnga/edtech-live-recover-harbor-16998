@@ -1,8 +1,14 @@
 FROM python:3.12-slim
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONPATH=/task/environment
 WORKDIR /task
-COPY requirements.txt /task/requirements.txt
-RUN pip install --no-cache-dir -r /task/requirements.txt
+COPY requirements.lock /task/requirements.lock
+RUN pip install --no-cache-dir -r requirements.lock
 COPY environment /task/environment
+COPY db/init /task/db/init
+COPY fixtures /task/fixtures
 COPY instruction.md /task/instruction.md
-ENV PYTHONPATH=/task/environment
-CMD ["python", "-c", "from seed_live_rooms import generate_dataset; print(len(generate_dataset()['rooms']))"]
+RUN useradd --create-home --uid 10001 classroom \
+    && chown -R classroom:classroom /task
+USER classroom
+EXPOSE 8080
+CMD ["python", "-B", "-m", "app.main"]

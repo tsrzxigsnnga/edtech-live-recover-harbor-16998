@@ -1,0 +1,8 @@
+rework validation version 3.0.0
+src_files: 30
+src_bytes: 117227
+duplicate_line_rate: 0.1576
+orphan_modules: 0
+patch_similarity: 0.1234
+checks: 13/13
+result: PASS

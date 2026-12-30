@@ -1,0 +1,49 @@
+{
+  "all_rejected": true,
+  "controls_total": 7,
+  "negative_controls": [
+    {
+      "control": "partial_fix_router_only",
+      "elapsed_s": 2.731,
+      "pytest_exit": 1,
+      "rejected": true
+    },
+    {
+      "control": "drop_dlq_accept_corrupt",
+      "elapsed_s": 2.659,
+      "pytest_exit": 1,
+      "rejected": true
+    },
+    {
+      "control": "edit_ledger_in_place",
+      "elapsed_s": 2.651,
+      "pytest_exit": 1,
+      "rejected": true
+    },
+    {
+      "control": "reopen_closed_poll",
+      "elapsed_s": 2.679,
+      "pytest_exit": 1,
+      "rejected": true
+    },
+    {
+      "control": "uncapped_gap_credit",
+      "elapsed_s": 2.732,
+      "pytest_exit": 1,
+      "rejected": true
+    },
+    {
+      "control": "duplicate_ballot_overwrite",
+      "elapsed_s": 2.606,
+      "pytest_exit": 1,
+      "rejected": true
+    },
+    {
+      "control": "retry_double_counts_room",
+      "elapsed_s": 2.729,
+      "pytest_exit": 1,
+      "rejected": true
+    }
+  ],
+  "rejected": 7
+}

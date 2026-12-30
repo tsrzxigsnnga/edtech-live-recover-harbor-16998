@@ -5,7 +5,7 @@ breaking one recovery invariant: placement, dedup, DLQ quarantine,
 ballot monotonicity, credit caps, idempotent retry, atomic rollback,
 or boundary validation. A mutant is detected when the test suite
 fails on the mutated tree, and caught mutants are reported by name in
-audit/mutation_report.json. The gate is strict: every mutant must be
+the mutation report. The gate is strict: every mutant must be
 detected, so a weakened bound cannot pass silently.
 """
 
@@ -16,7 +16,8 @@ import sys
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from audit_common import ROOT, apply_patch, fresh_copy, run_pytest
+from audit_common import apply_patch, fresh_copy, parse_out_dir
+from audit_common import run_pytest
 
 # (id, file, old, new)
 MUTANTS = [
@@ -117,7 +118,8 @@ MUTANTS = [
 ]
 
 
-def main():
+def main(argv=None):
+    out_dir = parse_out_dir(sys.argv[1:] if argv is None else argv)
     started = time.perf_counter()
     results = []
     for mutant_id, fname, old, new in MUTANTS:
@@ -141,9 +143,10 @@ def main():
     report = {"mutants_total": len(results), "detected": detected,
               "caught": detected,
               "detection_rate": round(detected / len(results), 4) if results else 0,
+              "kill_rate": round(detected / len(results), 4) if results else 0,
               "elapsed_s": round(time.perf_counter() - started, 3),
               "results": results}
-    out = ROOT / "audit" / "mutation_report.json"
+    out = out_dir / "mutation_report.json"
     out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({"mutants_total": len(results), "detected": detected,
                       "detection_rate": report["detection_rate"],

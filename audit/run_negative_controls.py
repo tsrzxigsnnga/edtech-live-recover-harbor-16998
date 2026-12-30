@@ -14,7 +14,8 @@ import shutil
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from audit_common import apply_patch, fresh_copy, run_pytest
+from audit_common import apply_patch, fresh_copy, parse_out_dir
+from audit_common import run_pytest
 
 CONTROLS = [
     ("partial_fix_router_only",
@@ -42,7 +43,8 @@ CONTROLS = [
 ]
 
 
-def main():
+def main(argv=None):
+    out_dir = parse_out_dir(sys.argv[1:] if argv is None else argv)
     results = []
     tmp0, work0 = fresh_copy()
     baseline = (work0 / "environment/app/heartbeat_ingestor.py").read_text(
@@ -71,8 +73,13 @@ def main():
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
     ok = all(r["rejected"] for r in results)
-    print(json.dumps({"negative_controls": results, "all_rejected": ok,
-                      "controls_total": len(results)}))
+    report = {"negative_controls": results, "all_rejected": ok,
+              "controls_total": len(results),
+              "rejected": sum(1 for r in results if r["rejected"])}
+    (out_dir / "negative_controls.json").write_text(
+        json.dumps(report, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8")
+    print(json.dumps(report))
     return 0 if ok else 1
 
 

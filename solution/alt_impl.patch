@@ -1,226 +1,399 @@
-diff --git a/environment/app/heartbeat_ingestor.py b/environment/app/heartbeat_ingestor.py
-index 7272df9..158c3f7 100644
---- a/environment/app/heartbeat_ingestor.py
-+++ b/environment/app/heartbeat_ingestor.py
-@@ -1,25 +1,103 @@
--"""Attendance heartbeat ingestion (post failover baseline)."""
-+"""Attendance heartbeat ingestion, sort and group variant.
+diff --git a/environment/app/room_router.py b/environment/app/room_router.py
+index 484a80b..fda7d0f 100644
+--- a/environment/app/room_router.py
++++ b/environment/app/room_router.py
+@@ -1,70 +1,100 @@
+-"""Room join routing across media shards.
++"""Shard placement through a lease ring.
  
-+Alternative recovery: materialize the batch, stable sort it by identity
-+key, then walk groups taking the first valid row of each group.
-+Validation is a rule table evaluated in order. Rows are accumulated in
-+staging dicts and merged into shared state at one commit point under a
-+lock, so a stream that raises midway changes nothing and a retried
-+batch, valid or quarantined, is counted as duplicates rather than
-+stored or quarantined twice. No incremental hash set is consulted
-+during the scan itself.
-+"""
+-A join request names a room and its home shard. The router walks
+-the redirect map stored for the fleet, records each placement in an
+-audit trail, and keeps per shard load counters current so operator
+-reports can describe where rooms landed during a lecture."""
++Construction snapshots the healthy fleet into a lease ring ordered by
++stored load, then name. Stored redirect pointers play no part in a
++placement decision, so pointer cycles in the fleet map cannot steer a
++join. Rooms whose home shard is healthy and pointer free stay home;
++every other room takes the next lease from the ring in rotation. A
++placement ledger keyed by room replays a retried join verbatim, and
++the ring cursor only advances when a lease is actually handed out."""
 +
-+import json
 +import threading
-+
-+MAX_DURATION_S = 3600
-+
-+
-+def _missing(field):
-+    return lambda ev: isinstance(ev, dict) and ev.get(field) is None
-+
-+
-+def _empty(field):
-+    return lambda ev: isinstance(ev, dict) and ev.get(field) is not None and (
-+        not isinstance(ev[field], str) or not ev[field])
  
--class HeartbeatIngestor:
--    """Store every packet that arrives, duplicates and corrupt alike."""
+ from .audit_log import AuditLog
+ from .metrics import MetricsRegistry
+ from .shard_registry import ShardRegistry
  
-+RULES = (
-+    ("malformed_event", lambda ev: not isinstance(ev, dict)),
-+    ("missing_session_id", _missing("session_id")),
-+    ("missing_student_id", _missing("student_id")),
-+    ("missing_interval_idx", _missing("interval_idx")),
-+    ("missing_duration_s", _missing("duration_s")),
-+    ("empty_session_id", _empty("session_id")),
-+    ("empty_student_id", _empty("student_id")),
-+    ("invalid_interval_idx", lambda ev: isinstance(ev.get("interval_idx"), bool)
-+        or not isinstance(ev.get("interval_idx"), int)
-+        or ev["interval_idx"] < 0),
-+    ("duration_not_numeric", lambda ev: isinstance(ev.get("duration_s"), bool)
-+        or not isinstance(ev.get("duration_s"), (int, float))),
-+    ("negative_duration", lambda ev: ev["duration_s"] < 0),
-+    ("duration_too_large", lambda ev: ev["duration_s"] > MAX_DURATION_S),
-+)
-+
-+
-+def _sort_key(ev):
-+    if not isinstance(ev, dict):
-+        return ("", "", -1)
-+    interval = ev.get("interval_idx")
-+    return (str(ev.get("session_id")), str(ev.get("student_id")),
-+            interval if isinstance(interval, int)
-+            and not isinstance(interval, bool) else -1)
-+
-+
-+def _dlq_marker(ev, reason):
-+    try:
-+        raw = json.dumps(ev, sort_keys=True, separators=(",", ":"),
-+                         default=repr)
-+    except (TypeError, ValueError):
-+        raw = repr(ev)
-+    return reason + "|" + raw
-+
-+
-+class HeartbeatIngestor:
-     def __init__(self):
-         self.stored = []
-         self.keys = set()
-+        self.dlq = []
-+        self._dlq_index = {}
-+        self._lock = threading.Lock()
+-MAX_REDIRECT_HOPS = 12
+-
  
-     def ingest(self, events):
--        accepted = 0
--        duplicates = 0
--        corrupt = 0
--        for ev in events:
--            key = (ev.get("session_id"), ev.get("student_id"), ev.get("interval_idx"))
--            if key in self.keys:
--                duplicates += 1
--            if not isinstance(ev.get("duration_s"), (int, float)) or ev["duration_s"] < 0:
--                corrupt += 1
--            self.keys.add(key)
--            self.stored.append(dict(ev))
--            accepted += 1
--        return {"accepted": accepted, "duplicates": duplicates, "dlq": [],
--                "lag": duplicates + corrupt, "stored_total": len(self.stored)}
-+        batch = list(events)
-+        ordered = sorted(batch, key=_sort_key)
-+        with self._lock:
-+            staged = {}
-+            staged_dlq = {}
-+            duplicates = 0
-+            for ev in ordered:
-+                reason = next((name for name, rule in RULES if rule(ev)), None)
-+                if reason is not None:
-+                    marker = _dlq_marker(ev, reason)
-+                    if marker in self._dlq_index or marker in staged_dlq:
-+                        duplicates += 1
-+                        continue
-+                    staged_dlq[marker] = {
-+                        "event": dict(ev) if isinstance(ev, dict) else ev,
-+                        "reason": reason,
-+                    }
-+                    continue
-+                key = (ev["session_id"], ev["student_id"], ev["interval_idx"])
-+                if key in self.keys or key in staged:
-+                    duplicates += 1
-+                    continue
-+                staged[key] = dict(ev)
-+            self.keys |= set(staged)
-+            self.stored.extend(staged.values())
-+            self._dlq_index.update(staged_dlq)
-+            self.dlq.extend(staged_dlq.values())
-+            return {"accepted": len(staged), "duplicates": duplicates,
-+                    "dlq": list(staged_dlq.values()), "lag": 0,
-+                    "stored_total": len(self.stored),
-+                    "dlq_total": len(self.dlq)}
+ class RoomRouter:
+-    """Place rooms on media shards using the stored redirect map."""
+-
+     def __init__(self, shards):
+         self.shards = {name: dict(cfg) for name, cfg in shards.items()}
+         self.registry = ShardRegistry(self.shards)
+         self.metrics = MetricsRegistry()
+         self.audit = AuditLog()
+         self.join_log = []
++        self._ring = self._build_ring()
++        self._next_lease = 0
++        self._ledger = {}
++        self._gate = threading.RLock()
++
++    def _build_ring(self):
++        healthy = [name for name, cfg in self.shards.items()
++                   if cfg.get("healthy")]
++        return sorted(healthy,
++                      key=lambda name: (self.shards[name].get("load", 0),
++                                        name))
+ 
+     def load_snapshot(self):
+-        return self.registry.load_snapshot()
++        with self._gate:
++            return self.registry.load_snapshot()
+ 
+     def shard_report(self):
+         report = self.registry.health_report()
+         report["joins_logged"] = len(self.join_log)
+-        report["metrics"] = self.metrics.snapshot()["counters"]
++        report["lease_ring"] = list(self._ring)
+         return report
+ 
+     def placement_counts(self):
+-        counts = {}
+-        for entry in self.join_log:
+-            if entry["status"] == 200 and entry["shard"] is not None:
+-                counts[entry["shard"]] = counts.get(entry["shard"], 0) + 1
+-        return {name: counts[name] for name in sorted(counts)}
++        tally = {}
++        for row in self.join_log:
++            if row["status"] == 200:
++                tally[row["shard"]] = tally.get(row["shard"], 0) + 1
++        return tally
++
++    def _emit(self, outcome):
++        self.join_log.append(dict(outcome))
++        self.metrics.increment("router.joins.%d" % outcome["status"])
++        self.audit.append("room_join", {"room_id": outcome["room_id"],
++                                        "status": outcome["status"]})
++        return outcome
+ 
+-    def _record(self, result):
+-        self.join_log.append(dict(result))
+-        self.metrics.increment("router.joins.%d" % result["status"])
+-        self.audit.append("room_join", {
+-            "room_id": result["room_id"], "status": result["status"],
+-            "shard": result["shard"], "hops": result["hops"]})
+-        return result
++    def _take_lease(self):
++        live = [name for name in self._ring
++                if self.shards[name].get("healthy")]
++        if not live:
++            live = self._build_ring()
++            self._ring = list(live)
++            self._next_lease = 0
++        if not live:
++            return None
++        chosen = live[self._next_lease % len(live)]
++        self._next_lease += 1
++        return chosen
+ 
+     def join(self, room_id, home_shard):
+-        if home_shard not in self.shards:
+-            return self._record({"status": 404, "room_id": room_id,
+-                                 "shard": None, "hops": 0})
+-        current = home_shard
+-        hops = 0
+-        while True:
+-            cfg = self.shards[current]
+-            nxt = cfg.get("redirect")
+-            if cfg.get("healthy") and not nxt:
++        if not isinstance(room_id, str) or room_id == "":
++            return {"status": 422, "room_id": room_id, "shard": None,
++                    "hops": 0}
++        with self._gate:
++            if room_id in self._ledger:
++                return dict(self._ledger[room_id])
++            if home_shard not in self.shards:
++                return self._emit({"status": 404, "room_id": room_id,
++                                   "shard": None, "hops": 0})
++            home_cfg = self.shards[home_shard]
++            if home_cfg.get("healthy") and not home_cfg.get("redirect"):
++                home_cfg["load"] = home_cfg.get("load", 0) + 1
++                outcome = {"status": 200, "room_id": room_id,
++                           "shard": home_shard, "hops": 0,
++                           "recovered": False}
++            else:
++                target = self._take_lease()
++                if target is None:
++                    return self._emit({"status": 503, "room_id": room_id,
++                                       "shard": None, "hops": 1})
++                cfg = self.shards[target]
+                 cfg["load"] = cfg.get("load", 0) + 1
+-                return self._record({
+-                    "status": 200, "room_id": room_id, "shard": current,
+-                    "hops": hops, "recovered": hops > 0})
+-            if not nxt:
+-                return self._record({"status": 500, "room_id": room_id,
+-                                     "shard": current, "hops": hops})
+-            current = nxt
+-            hops += 1
+-            if hops > MAX_REDIRECT_HOPS:
+-                return self._record({"status": 500, "room_id": room_id,
+-                                     "shard": current, "hops": hops})
++                outcome = {"status": 200, "room_id": room_id,
++                           "shard": target, "hops": 1, "recovered": True}
++            self._ledger[room_id] = dict(outcome)
++            return self._emit(outcome)
+diff --git a/environment/app/recording_stitcher.py b/environment/app/recording_stitcher.py
+index 1d2ace3..28a5285 100644
+--- a/environment/app/recording_stitcher.py
++++ b/environment/app/recording_stitcher.py
+@@ -1,9 +1,13 @@
+-"""Recording chapter stitching and attendance repair credits.
++"""Chapter stitching as a cursor sweep over media boundaries.
+ 
+-A lecture recording arrives as chapter spans. The stitcher builds a
+-replay timeline from the chapters as stored, derives a repair credit
+-for each distance between consecutive chapters, and records credit
+-rows alongside the attendance ledger for the lecture."""
++Chapter bounds are checked up front, sorted, and then swept once
++from earliest to latest with a single cursor marking how far the
++replay timeline currently reaches. A chapter starting beyond the
++cursor emits a gap segment plus a capped credit tuple; a chapter
++overlapping the cursor extends the open span. Credits accumulate
++as tuples and become rows at the end. Inputs are only read, so a
++repeated stitch returns the same result and ledger rows keep their
++original hash."""
+ 
+ import hashlib
+ import json
+@@ -11,6 +15,8 @@ import json
+ from .ledger_book import LedgerBook
+ from .timeline import ChapterCatalog, gap_report, span_report
+ 
++CAP_S = 90
++
+ 
+ def ledger_hash(ledger):
+     raw = json.dumps(ledger, sort_keys=True, separators=(",", ":")).encode()
+@@ -21,26 +27,59 @@ def describe_recording(lecture_id, chapters, ledger):
+     catalog = ChapterCatalog()
+     catalog.register(lecture_id, chapters)
+     book = LedgerBook(ledger)
+-    return {"lecture_id": lecture_id,
+-            "span": span_report(chapters),
++    return {"lecture_id": lecture_id, "span": span_report(chapters),
+             "gaps": gap_report(chapters),
+             "ledger_rows": book.row_count(),
+             "ledger_digest": book.digest()}
+ 
+ 
++def _checked_bounds(chapters):
++    bounds = []
++    for chapter in chapters:
++        if not isinstance(chapter, dict):
++            raise ValueError("chapter row is not a mapping")
++        start = chapter.get("start_s")
++        end = chapter.get("end_s")
++        numeric = all(isinstance(value, (int, float))
++                      and not isinstance(value, bool)
++                      for value in (start, end))
++        if not numeric:
++            raise ValueError("chapter bounds must be numeric")
++        if start < 0 or end < start:
++            raise ValueError("chapter bounds are out of order")
++        if end > start:
++            bounds.append((start, end))
++    return sorted(bounds)
++
++
+ def stitch(lecture_id, chapters, ledger):
+-    """Build the replay timeline and credit rows for one lecture."""
+-    timeline = []
+-    credits = []
+-    ordered = list(chapters)
+-    for idx, ch in enumerate(ordered):
+-        timeline.append({"kind": "chapter", "start_s": ch["start_s"],
+-                         "end_s": ch["end_s"]})
+-        if idx + 1 < len(ordered):
+-            gap = ordered[idx + 1]["start_s"] - ch["end_s"]
+-            if gap > 0:
+-                credits.append({"lecture_id": lecture_id, "credit_s": gap})
+-                ledger.append({"lecture_id": lecture_id, "kind": "gap_patch",
+-                               "credit_s": gap})
+-    return {"lecture_id": lecture_id, "timeline": timeline, "gaps": [],
+-            "credits": credits, "ledger_hash": ledger_hash(ledger)}
++    hash_before = ledger_hash(ledger)
++    segments = []
++    gap_rows = []
++    credit_tuples = []
++    cursor = None
++    for start, end in _checked_bounds(chapters):
++        if cursor is None:
++            segments.append({"kind": "chapter", "start_s": start,
++                             "end_s": end})
++            cursor = end
++        elif start > cursor:
++            gap_rows.append({"start_s": cursor, "end_s": start,
++                             "gap_s": start - cursor})
++            segments.append({"kind": "gap_credit", "start_s": cursor,
++                             "end_s": start})
++            credit_tuples.append((lecture_id, min(start - cursor, CAP_S),
++                                  cursor, start))
++            segments.append({"kind": "chapter", "start_s": start,
++                             "end_s": end})
++            cursor = end
++        elif end > cursor:
++            segments[-1]["end_s"] = end
++            cursor = end
++    credit_rows = [{"lecture_id": lec, "credit_s": amount,
++                    "gap_start_s": gap_start, "gap_end_s": gap_end}
++                   for lec, amount, gap_start, gap_end in credit_tuples]
++    return {"lecture_id": lecture_id, "timeline": segments,
++            "gaps": gap_rows, "credits": credit_rows,
++            "ledger_hash_before": hash_before,
++            "ledger_hash_after": ledger_hash(ledger)}
 diff --git a/environment/app/quiz_poll_broker.py b/environment/app/quiz_poll_broker.py
-index 3c25cce..5287207 100644
+index 2ac1993..9347e81 100644
 --- a/environment/app/quiz_poll_broker.py
 +++ b/environment/app/quiz_poll_broker.py
-@@ -1,38 +1,96 @@
--"""Live quiz poll broker (post failover baseline)."""
-+"""Live quiz poll broker, frozen snapshot variant.
+@@ -1,21 +1,25 @@
+-"""Live quiz poll broker.
++"""Quiz polls with a frozen close snapshot.
  
-+Alternative recovery: ballots live in an append list guarded by a voter
-+index, and closing a poll freezes a frozenset snapshot of voter ids plus
-+a version stamp. Any write after the freeze, any changed ballot, and
-+any reopen attempt are rejected with 409. Replaying the identical
-+ballot, recreating with identical options, and closing twice are
-+idempotent. Invalid option sets record nothing. One lock serializes
-+voters against the freeze so the snapshot and tally always agree.
-+"""
+-Instructors open a poll with a fixed option set, students cast one
+-ballot each during the lecture, and the broker tallies ballots per
+-option. Poll metadata is mirrored into the catalog for turnout
+-reporting, and every transition is counted in the metrics registry."""
++Ballots accumulate in an append list beside a voter index. Closing
++a poll stamps a new version and freezes the voter set into a
++frozenset; from that moment the frozen snapshot is the authority,
++and any further ballot, changed ballot, or reopen attempt is turned
++away. Replaying an identical ballot, recreating a poll with the
++same options, and closing an already frozen poll are harmless
++repeats. One reentrant gate serializes voters against the freeze."""
 +
 +import threading
  
--class PollBroker:
--    """Polls can be reopened after failover and votes overwrite freely."""
+ from .metrics import MetricsRegistry
+ from .poll_registry import PollCatalog
  
-+class PollBroker:
+ 
+ class PollBroker:
+-    """Hold quiz polls, ballots, and tallies for a lecture."""
+-
      def __init__(self):
          self.polls = {}
-+        self._lock = threading.Lock()
+         self.catalog = PollCatalog()
+         self.metrics = MetricsRegistry()
++        self._gate = threading.RLock()
+ 
+     def snapshot(self):
+         return {"polls": sorted(self.polls),
+@@ -23,43 +27,98 @@ class PollBroker:
+                 "metrics": self.metrics.snapshot()["counters"]}
+ 
+     def turnout_report(self, poll_id, enrolled=None):
+-        tally = self.tally(poll_id)
+-        return self.catalog.turnout(poll_id, tally["voters"], enrolled)
++        current = self.tally(poll_id)
++        return self.catalog.turnout(poll_id, current["voters"], enrolled)
++
++    @staticmethod
++    def _options_usable(options):
++        if not isinstance(options, (list, tuple)):
++            return False
++        if len(options) < 2 or len(options) > 12:
++            return False
++        if any(not isinstance(item, str) or item == ""
++               for item in options):
++            return False
++        return len(set(options)) == len(options)
  
      def create_poll(self, poll_id, options):
--        self.polls[poll_id] = {"options": list(options), "state": "OPEN", "votes": []}
+-        self.polls[poll_id] = {"options": list(options), "state": "OPEN",
+-                               "votes": []}
+-        self.catalog.register(poll_id, options)
+-        self.metrics.increment("poll.created")
 -        return {"status": 201, "poll_id": poll_id, "state": "OPEN"}
-+        with self._lock:
-+            usable = (
-+                isinstance(options, (list, tuple))
-+                and len(options) >= 2
-+                and all(isinstance(o, str) and o for o in options)
-+                and len(set(options)) == len(options)
-+            )
-+            if not usable:
++        with self._gate:
++            if not self._options_usable(options):
 +                return {"status": 422, "poll_id": poll_id,
 +                        "reason": "invalid_options"}
-+            existing = self.polls.get(poll_id)
-+            if existing is not None:
-+                if existing["options"] == tuple(options):
-+                    state = "CLOSED" if existing["frozen"] is not None else "OPEN"
-+                    return {"status": 200, "poll_id": poll_id, "state": state,
-+                            "idempotent": True}
++            known = self.polls.get(poll_id)
++            if known is not None:
++                if known["options"] == tuple(options):
++                    state = "CLOSED" if known["frozen"] is not None \
++                        else "OPEN"
++                    return {"status": 200, "poll_id": poll_id,
++                            "state": state, "idempotent": True}
 +                return {"status": 409, "poll_id": poll_id,
 +                        "reason": "poll_exists"}
-+            self.polls[poll_id] = {"options": tuple(options), "version": 1,
-+                                   "ballots": [], "voter_index": {},
-+                                   "frozen": None}
++            self.polls[poll_id] = {"options": tuple(options),
++                                   "version": 1, "ballot_log": [],
++                                   "voter_index": {}, "frozen": None}
++            self.catalog.register(poll_id, options)
++            self.metrics.increment("poll.created")
 +            return {"status": 201, "poll_id": poll_id, "state": "OPEN"}
  
      def vote(self, poll_id, student_id, choice):
 -        poll = self.polls.get(poll_id)
 -        if poll is None:
+-            self.metrics.increment("poll.vote.unknown_poll")
 -            return {"status": 404, "poll_id": poll_id}
 -        poll["votes"].append((student_id, choice))
+-        self.catalog.note_ballot(poll_id)
+-        self.metrics.increment("poll.vote.accepted")
 -        return {"status": 200, "poll_id": poll_id, "choice": choice}
-+        with self._lock:
++        with self._gate:
 +            poll = self.polls.get(poll_id)
 +            if poll is None:
 +                return {"status": 404, "poll_id": poll_id}
 +            if poll["frozen"] is not None:
-+                return {"status": 409, "poll_id": poll_id, "reason": "poll_closed"}
++                return {"status": 409, "poll_id": poll_id,
++                        "reason": "poll_closed"}
 +            if choice not in poll["options"]:
-+                return {"status": 422, "poll_id": poll_id, "reason": "unknown_option"}
-+            prior = poll["voter_index"].get(student_id)
-+            if prior is not None:
-+                if prior == choice:
-+                    return {"status": 200, "poll_id": poll_id, "choice": choice,
-+                            "idempotent": True}
++                return {"status": 422, "poll_id": poll_id,
++                        "reason": "unknown_option"}
++            earlier = poll["voter_index"].get(student_id)
++            if earlier is not None:
++                if earlier == choice:
++                    return {"status": 200, "poll_id": poll_id,
++                            "choice": choice, "idempotent": True}
 +                return {"status": 409, "poll_id": poll_id,
 +                        "reason": "duplicate_ballot"}
 +            poll["voter_index"][student_id] = choice
-+            poll["ballots"].append((student_id, choice, poll["version"]))
++            poll["ballot_log"].append((student_id, choice,
++                                       poll["version"]))
++            self.catalog.note_ballot(poll_id)
++            self.metrics.increment("poll.vote.accepted")
 +            return {"status": 200, "poll_id": poll_id, "choice": choice}
  
      def close_poll(self, poll_id):
 -        poll = self.polls[poll_id]
 -        poll["state"] = "CLOSED"
+-        self.metrics.increment("poll.closed")
 -        return {"status": 200, "poll_id": poll_id, "state": "CLOSED"}
-+        with self._lock:
++        with self._gate:
 +            poll = self.polls.get(poll_id)
 +            if poll is None:
 +                return {"status": 404, "poll_id": poll_id}
-+            already = poll["frozen"] is not None
-+            if not already:
++            was_frozen = poll["frozen"] is not None
++            if not was_frozen:
 +                poll["version"] += 1
 +                poll["frozen"] = frozenset(poll["voter_index"])
++                self.metrics.increment("poll.closed")
 +            return {"status": 200, "poll_id": poll_id, "state": "CLOSED",
-+                    "idempotent": already}
++                    "idempotent": was_frozen}
  
      def reopen_poll(self, poll_id):
 -        poll = self.polls[poll_id]
 -        poll["state"] = "OPEN"
+-        self.metrics.increment("poll.reopened")
 -        return {"status": 200, "poll_id": poll_id, "state": "OPEN"}
-+        with self._lock:
++        with self._gate:
 +            poll = self.polls.get(poll_id)
 +            if poll is None:
 +                return {"status": 404, "poll_id": poll_id}
@@ -234,186 +407,194 @@ index 3c25cce..5287207 100644
 -        counts = {opt: 0 for opt in poll["options"]}
 -        for _student, choice in poll["votes"]:
 -            if choice in counts:
-+        with self._lock:
++        with self._gate:
 +            poll = self.polls.get(poll_id)
 +            if poll is None:
-+                return {"status": 404, "state": None, "counts": {}, "voters": 0}
-+            counts = {opt: 0 for opt in poll["options"]}
-+            for _student, choice, _version in poll["ballots"]:
++                return {"status": 404, "state": None, "counts": {},
++                        "voters": 0}
++            counts = dict.fromkeys(poll["options"], 0)
++            for _student, choice, _version in poll["ballot_log"]:
                  counts[choice] += 1
 -        return {"state": poll["state"], "counts": counts,
 -                "voters": len(poll["votes"])}
 +            state = "CLOSED" if poll["frozen"] is not None else "OPEN"
 +            return {"status": 200, "state": state, "counts": counts,
-+                    "voters": len(poll["ballots"])}
-diff --git a/environment/app/recording_stitcher.py b/environment/app/recording_stitcher.py
-index 80da395..c546da3 100644
---- a/environment/app/recording_stitcher.py
-+++ b/environment/app/recording_stitcher.py
-@@ -1,26 +1,66 @@
--"""Recording chapter stitcher (post failover baseline)."""
-+"""Recording chapter stitcher, cursor sweep variant.
-+
-+Alternative recovery: a single cursor sweeps chapter boundaries in time
-+order, emitting chapter spans and gap spans alternately. Credits are
-+accumulated as immutable tuples and converted at the end. The ledger is
-+only read for hashing, never written, and chapter rows are only read,
-+so replaying a stitch returns the identical result. Malformed bounds
-+raise ValueError before the sweep starts, leaving both inputs intact.
-+"""
++                    "voters": len(poll["ballot_log"])}
+diff --git a/environment/app/heartbeat_ingestor.py b/environment/app/heartbeat_ingestor.py
+index 6a67434..1889a3b 100644
+--- a/environment/app/heartbeat_ingestor.py
++++ b/environment/app/heartbeat_ingestor.py
+@@ -1,67 +1,128 @@
+-"""Attendance heartbeat ingestion.
++"""Heartbeat intake by stable sort and group scan.
  
- import hashlib
- import json
+-Clients stream heartbeat rows keyed by session, student, and
+-interval. The ingestor stores arriving rows, keeps an index of keys
+-seen so far, mirrors rows into the attendance store for rollups, and
+-records field shape telemetry for each batch it processes."""
++A batch is materialized, sorted by identity key, and scanned group
++by group. Field checks live in an ordered rule table; the first
++matching rule names the quarantine reason. Accepted rows and
++quarantine entries accumulate in staging dictionaries keyed by
++identity and by payload fingerprint, then merge into the shared
++collections at a single commit point guarded by a striped lock, so
++an interrupted stream changes nothing and a replayed batch reports
++duplicates instead of storing or quarantining anything twice."""
  
-+CREDIT_CAP_S = 90
-+
+ from .attendance_store import AttendanceStore
++from .concurrency import StripedLocks
++from .dlq_store import QuarantineStore
+ from .metrics import MetricsRegistry
+-from .validation import heartbeat_shape
++from .serialization import fingerprint
  
- def ledger_hash(ledger):
-     raw = json.dumps(ledger, sort_keys=True, separators=(",", ":")).encode()
-     return hashlib.sha256(raw).hexdigest()
++LIMIT_S = 3600
  
+-class HeartbeatIngestor:
+-    """Store heartbeat rows and report batch counters."""
  
-+def _spans(chapters):
-+    spans = []
-+    for ch in chapters:
-+        if not isinstance(ch, dict):
-+            raise ValueError("chapter row is not a mapping")
-+        start, end = ch.get("start_s"), ch.get("end_s")
-+        if any(isinstance(v, bool) or not isinstance(v, (int, float))
-+               for v in (start, end)):
-+            raise ValueError("chapter bounds must be numeric")
-+        if start < 0 or end < start:
-+            raise ValueError("chapter bounds are out of order")
-+        if end > start:
-+            spans.append((start, end))
-+    return sorted(spans)
++def _absent(field):
++    return lambda row: isinstance(row, dict) and row.get(field) is None
 +
 +
- def stitch(lecture_id, chapters, ledger):
--    """Concatenate chapters as stored and patch attendance in place."""
-+    before = ledger_hash(ledger)
-     timeline = []
--    credits = []
--    ordered = list(chapters)
--    for idx, ch in enumerate(ordered):
--        timeline.append({"kind": "chapter", "start_s": ch["start_s"], "end_s": ch["end_s"]})
--        if idx + 1 < len(ordered):
--            gap = ordered[idx + 1]["start_s"] - ch["end_s"]
--            if gap > 0:
--                credits.append({"lecture_id": lecture_id, "credit_s": gap})
--                ledger.append({"lecture_id": lecture_id, "kind": "gap_patch",
--                               "credit_s": gap})
--    return {"lecture_id": lecture_id, "timeline": timeline, "gaps": [],
--            "credits": credits, "ledger_hash": ledger_hash(ledger)}
-+    gaps = []
-+    credit_rows = []
-+    cursor = None
-+    for start, end in _spans(chapters):
-+        if cursor is None:
-+            timeline.append({"kind": "chapter", "start_s": start, "end_s": end})
-+            cursor = end
-+            continue
-+        if start > cursor:
-+            gaps.append({"start_s": cursor, "end_s": start,
-+                         "gap_s": start - cursor})
-+            timeline.append({"kind": "gap_credit", "start_s": cursor,
-+                             "end_s": start})
-+            credit_rows.append((lecture_id, min(start - cursor, CREDIT_CAP_S),
-+                                cursor, start))
-+            timeline.append({"kind": "chapter", "start_s": start, "end_s": end})
-+            cursor = end
-+        elif end > cursor:
-+            timeline[-1]["end_s"] = end
-+            cursor = end
-+    credits = [{"lecture_id": lec, "credit_s": credit,
-+                "gap_start_s": gs, "gap_end_s": ge}
-+               for lec, credit, gs, ge in credit_rows]
-+    return {"lecture_id": lecture_id, "timeline": timeline, "gaps": gaps,
-+            "credits": credits, "ledger_hash_before": before,
-+            "ledger_hash_after": ledger_hash(ledger)}
-diff --git a/environment/app/room_router.py b/environment/app/room_router.py
-index 6c34a84..189376a 100644
---- a/environment/app/room_router.py
-+++ b/environment/app/room_router.py
-@@ -1,27 +1,61 @@
--"""Room join routing across media shards (post failover baseline)."""
-+"""Room join routing, lease table variant.
- 
-+Alternative recovery: precompute a lease ring of healthy shards sorted by
-+(load, name) at construction and hand out leases round robin. Redirect
-+pointers are treated as stale hints and never followed, so cycles in the
-+stored pointers cannot affect placement at all. A placement ledger
-+replays a retried join for the same room without consuming a second
-+lease, failed joins consume no lease, and one lock keeps the ring
-+cursor and load counters consistent under concurrent joins.
-+"""
++def _blank(field):
++    def check(row):
++        value = row.get(field) if isinstance(row, dict) else None
++        return value is not None and (not isinstance(value, str)
++                                      or value == "")
++    return check
 +
-+import threading
- 
--class RoomRouter:
--    """Follow shard redirect pointers exactly as stored after failover."""
- 
-+class RoomRouter:
-     def __init__(self, shards):
-         self.shards = {name: dict(cfg) for name, cfg in shards.items()}
-+        self._leases = sorted(
-+            (n for n, c in self.shards.items() if c.get("healthy")),
-+            key=lambda n: (self.shards[n].get("load", 0), n),
-+        )
-+        self._cursor = 0
-+        self._ledger = {}
-+        self._lock = threading.Lock()
 +
-+    def load_snapshot(self):
-+        with self._lock:
-+            return {name: cfg.get("load", 0)
-+                    for name, cfg in sorted(self.shards.items())}
++RULE_TABLE = (
++    ("malformed_event", lambda row: not isinstance(row, dict)),
++    ("missing_session_id", _absent("session_id")),
++    ("missing_student_id", _absent("student_id")),
++    ("missing_interval_idx", _absent("interval_idx")),
++    ("missing_duration_s", _absent("duration_s")),
++    ("empty_session_id", _blank("session_id")),
++    ("empty_student_id", _blank("student_id")),
++    ("invalid_interval_idx",
++     lambda row: isinstance(row["interval_idx"], bool)
++     or not isinstance(row["interval_idx"], int)
++     or row["interval_idx"] < 0),
++    ("duration_not_numeric",
++     lambda row: isinstance(row["duration_s"], bool)
++     or not isinstance(row["duration_s"], (int, float))),
++    ("negative_duration", lambda row: row["duration_s"] < 0),
++    ("duration_too_large", lambda row: row["duration_s"] > LIMIT_S),
++)
++
++
++def _identity(row):
++    if not isinstance(row, dict):
++        return ("", "", -1)
++    interval = row.get("interval_idx")
++    usable = isinstance(interval, int) and not isinstance(interval, bool)
++    return (str(row.get("session_id")), str(row.get("student_id")),
++            interval if usable else -1)
++
++
++class HeartbeatIngestor:
+     def __init__(self):
+         self.stored = []
+         self.keys = set()
+         self.dlq = []
+         self.store = AttendanceStore()
++        self.quarantine = QuarantineStore()
+         self.metrics = MetricsRegistry()
+         self.shape_issue_counts = {}
+         self.batches_seen = 0
+-
+-    def _note_shape(self, event):
+-        for code in heartbeat_shape(event):
+-            self.shape_issue_counts[code] = \
+-                self.shape_issue_counts.get(code, 0) + 1
+-            self.metrics.increment("ingest.shape." + code)
++        self._quarantine_index = {}
++        self._stripes = StripedLocks(stripes=8)
  
-     def join(self, room_id, home_shard):
--        if home_shard not in self.shards:
--            return {"status": 404, "room_id": room_id, "shard": None, "hops": 0}
--        current = home_shard
--        hops = 0
--        while True:
--            cfg = self.shards[current]
--            nxt = cfg.get("redirect")
--            if cfg.get("healthy") and not nxt:
--                cfg["load"] = cfg.get("load", 0) + 1
--                return {"status": 200, "room_id": room_id, "shard": current,
--                        "hops": hops, "recovered": hops > 0}
--            if not nxt:
--                return {"status": 500, "room_id": room_id, "shard": current, "hops": hops}
--            current = nxt
--            hops += 1
--            if hops > 12:
--                return {"status": 500, "room_id": room_id, "shard": current, "hops": hops}
-+        if not isinstance(room_id, str) or not room_id:
-+            return {"status": 422, "room_id": room_id, "shard": None, "hops": 0}
-+        with self._lock:
-+            prior = self._ledger.get(room_id)
-+            if prior is not None:
-+                return dict(prior)
-+            if home_shard not in self.shards:
-+                return {"status": 404, "room_id": room_id, "shard": None, "hops": 0}
-+            home = self.shards[home_shard]
-+            if home.get("healthy") and not home.get("redirect"):
-+                home["load"] = home.get("load", 0) + 1
-+                result = {"status": 200, "room_id": room_id, "shard": home_shard,
-+                          "hops": 0, "recovered": False}
-+                self._ledger[room_id] = dict(result)
-+                return result
-+            healthy_now = [n for n in self._leases if self.shards[n].get("healthy")]
-+            if not healthy_now:
-+                healthy_now = sorted(
-+                    (n for n, c in self.shards.items() if c.get("healthy")),
-+                    key=lambda n: (self.shards[n].get("load", 0), n))
-+                self._leases = list(healthy_now)
-+            if not healthy_now:
-+                return {"status": 503, "room_id": room_id, "shard": None, "hops": 1}
-+            target = healthy_now[self._cursor % len(healthy_now)]
-+            self._cursor += 1
-+            self.shards[target]["load"] = self.shards[target].get("load", 0) + 1
-+            result = {"status": 200, "room_id": room_id, "shard": target,
-+                      "hops": 1, "recovered": True}
-+            self._ledger[room_id] = dict(result)
-+            return result
+     def stats(self):
+         return {"stored_total": len(self.stored),
+                 "keys_seen": len(self.keys),
+                 "batches_seen": self.batches_seen,
+-                "shape_issue_counts": {
+-                    code: self.shape_issue_counts[code]
+-                    for code in sorted(self.shape_issue_counts)},
+-                "store": self.store.snapshot()}
++                "shape_issue_counts": dict(self.shape_issue_counts),
++                "store": self.store.snapshot(),
++                "quarantine": self.quarantine.snapshot()}
+ 
+     def ingest(self, events):
+-        self.batches_seen += 1
+-        accepted = 0
+-        duplicates = 0
+-        corrupt = 0
+-        for ev in events:
+-            self._note_shape(ev)
+-            if not isinstance(ev, dict):
+-                corrupt += 1
+-                self.stored.append({"raw": repr(ev)})
+-                accepted += 1
+-                continue
+-            key = (ev.get("session_id"), ev.get("student_id"),
+-                   ev.get("interval_idx"))
+-            if key in self.keys:
+-                duplicates += 1
+-            duration = ev.get("duration_s")
+-            if not isinstance(duration, (int, float)) \
+-                    or isinstance(duration, bool) or duration < 0:
+-                corrupt += 1
+-            self.keys.add(key)
+-            self.stored.append(dict(ev))
+-            self.store.add_row(ev)
+-            accepted += 1
+-        self.metrics.increment("ingest.rows", accepted)
+-        return {"accepted": accepted, "duplicates": duplicates, "dlq": [],
+-                "lag": duplicates + corrupt,
+-                "stored_total": len(self.stored)}
++        materialized = list(events)
++        ordered = sorted(materialized, key=_identity)
++        with self._stripes.locked("heartbeat-intake"):
++            self.batches_seen += 1
++            pending_rows = {}
++            pending_quarantine = {}
++            duplicate_count = 0
++            for row in ordered:
++                reason = None
++                for code, rule in RULE_TABLE:
++                    if rule(row):
++                        reason = code
++                        break
++                if reason is not None:
++                    self.shape_issue_counts[reason] = \
++                        self.shape_issue_counts.get(reason, 0) + 1
++                    marker = fingerprint(reason, row)
++                    if marker in self._quarantine_index \
++                            or marker in pending_quarantine:
++                        duplicate_count += 1
++                    else:
++                        pending_quarantine[marker] = {
++                            "event": dict(row) if isinstance(row, dict)
++                            else row,
++                            "reason": reason}
++                    continue
++                key = (row["session_id"], row["student_id"],
++                       row["interval_idx"])
++                if key in self.keys or key in pending_rows:
++                    duplicate_count += 1
++                else:
++                    pending_rows[key] = dict(row)
++            self.keys.update(pending_rows)
++            self.stored.extend(pending_rows.values())
++            self.store.add_rows(list(pending_rows.values()))
++            self._quarantine_index.update(pending_quarantine)
++            fresh_quarantine = list(pending_quarantine.values())
++            self.dlq.extend(fresh_quarantine)
++            self.quarantine.add_many(fresh_quarantine)
++            self.metrics.increment("ingest.rows", len(pending_rows))
++            return {"accepted": len(pending_rows),
++                    "duplicates": duplicate_count,
++                    "dlq": fresh_quarantine, "lag": 0,
++                    "stored_total": len(self.stored),
++                    "dlq_total": len(self.dlq)}

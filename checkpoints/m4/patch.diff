@@ -1,11 +1,14 @@
 diff --git a/environment/app/quiz_poll_broker.py b/environment/app/quiz_poll_broker.py
-index 3c25cce..876c57e 100644
+index 2ac1993..ef71f72 100644
 --- a/environment/app/quiz_poll_broker.py
 +++ b/environment/app/quiz_poll_broker.py
-@@ -1,38 +1,97 @@
--"""Live quiz poll broker (post failover baseline)."""
-+"""Live quiz poll broker (recovered).
+@@ -1,21 +1,41 @@
+ """Live quiz poll broker.
  
+-Instructors open a poll with a fixed option set, students cast one
+-ballot each during the lecture, and the broker tallies ballots per
+-option. Poll metadata is mirrored into the catalog for turnout
+-reporting, and every transition is counted in the metrics registry."""
 +Recovery rule: poll state is monotonic. OPEN may move to CLOSED exactly
 +once and never back. One ballot per (poll_id, student_id); the first
 +ballot wins, a changed ballot and any post close ballot return 409.
@@ -16,17 +19,23 @@ index 3c25cce..876c57e 100644
 +poll is open, recreating a poll with identical options, and closing an
 +already closed poll are idempotent no ops. A rejected create (empty,
 +single, or duplicated options) records nothing, and a rejected ballot
-+never consumes the student slot.
-+"""
++never consumes the student slot. Poll metadata is mirrored into the
++catalog and transitions are counted in the metrics registry."""
 +
 +import threading
  
--class PollBroker:
--    """Polls can be reopened after failover and votes overwrite freely."""
+ from .metrics import MetricsRegistry
+ from .poll_registry import PollCatalog
++from .validation import poll_options_shape
  
-+class PollBroker:
+ 
+ class PollBroker:
+-    """Hold quiz polls, ballots, and tallies for a lecture."""
+-
      def __init__(self):
          self.polls = {}
+         self.catalog = PollCatalog()
+         self.metrics = MetricsRegistry()
 +        self._lock = threading.Lock()
 +
 +    @staticmethod
@@ -36,10 +45,19 @@ index 3c25cce..876c57e 100644
 +            and len(options) >= 2
 +            and all(isinstance(o, str) and o for o in options)
 +            and len(set(options)) == len(options)
++            and not poll_options_shape(options)
 +        )
  
+     def snapshot(self):
+         return {"polls": sorted(self.polls),
+@@ -27,39 +47,72 @@ class PollBroker:
+         return self.catalog.turnout(poll_id, tally["voters"], enrolled)
+ 
      def create_poll(self, poll_id, options):
--        self.polls[poll_id] = {"options": list(options), "state": "OPEN", "votes": []}
+-        self.polls[poll_id] = {"options": list(options), "state": "OPEN",
+-                               "votes": []}
+-        self.catalog.register(poll_id, options)
+-        self.metrics.increment("poll.created")
 -        return {"status": 201, "poll_id": poll_id, "state": "OPEN"}
 +        with self._lock:
 +            if not self._valid_options(options):
@@ -54,13 +72,18 @@ index 3c25cce..876c57e 100644
 +                        "reason": "poll_exists"}
 +            self.polls[poll_id] = {"options": list(options), "state": "OPEN",
 +                                   "ballots": {}}
++            self.catalog.register(poll_id, options)
++            self.metrics.increment("poll.created")
 +            return {"status": 201, "poll_id": poll_id, "state": "OPEN"}
  
      def vote(self, poll_id, student_id, choice):
 -        poll = self.polls.get(poll_id)
 -        if poll is None:
+-            self.metrics.increment("poll.vote.unknown_poll")
 -            return {"status": 404, "poll_id": poll_id}
 -        poll["votes"].append((student_id, choice))
+-        self.catalog.note_ballot(poll_id)
+-        self.metrics.increment("poll.vote.accepted")
 -        return {"status": 200, "poll_id": poll_id, "choice": choice}
 +        with self._lock:
 +            poll = self.polls.get(poll_id)
@@ -78,11 +101,14 @@ index 3c25cce..876c57e 100644
 +                return {"status": 409, "poll_id": poll_id,
 +                        "reason": "duplicate_ballot"}
 +            poll["ballots"][student_id] = choice
++            self.catalog.note_ballot(poll_id)
++            self.metrics.increment("poll.vote.accepted")
 +            return {"status": 200, "poll_id": poll_id, "choice": choice}
  
      def close_poll(self, poll_id):
 -        poll = self.polls[poll_id]
 -        poll["state"] = "CLOSED"
+-        self.metrics.increment("poll.closed")
 -        return {"status": 200, "poll_id": poll_id, "state": "CLOSED"}
 +        with self._lock:
 +            poll = self.polls.get(poll_id)
@@ -90,12 +116,14 @@ index 3c25cce..876c57e 100644
 +                return {"status": 404, "poll_id": poll_id}
 +            already = poll["state"] == "CLOSED"
 +            poll["state"] = "CLOSED"
++            self.metrics.increment("poll.closed")
 +            return {"status": 200, "poll_id": poll_id, "state": "CLOSED",
 +                    "idempotent": already}
  
      def reopen_poll(self, poll_id):
 -        poll = self.polls[poll_id]
 -        poll["state"] = "OPEN"
+-        self.metrics.increment("poll.reopened")
 -        return {"status": 200, "poll_id": poll_id, "state": "OPEN"}
 +        with self._lock:
 +            poll = self.polls.get(poll_id)
@@ -123,39 +151,47 @@ index 3c25cce..876c57e 100644
 +            return {"status": 200, "state": poll["state"], "counts": counts,
 +                    "voters": len(poll["ballots"])}
 diff --git a/environment/app/recording_stitcher.py b/environment/app/recording_stitcher.py
-index 80da395..75f27ed 100644
+index 1d2ace3..d33fbe9 100644
 --- a/environment/app/recording_stitcher.py
 +++ b/environment/app/recording_stitcher.py
-@@ -1,26 +1,85 @@
--"""Recording chapter stitcher (post failover baseline)."""
-+"""Recording chapter stitcher (recovered).
+@@ -1,16 +1,30 @@
+-"""Recording chapter stitching and attendance repair credits.
++"""Recording chapter stitcher.
  
+-A lecture recording arrives as chapter spans. The stitcher builds a
+-replay timeline from the chapters as stored, derives a repair credit
+-for each distance between consecutive chapters, and records credit
+-rows alongside the attendance ledger for the lecture."""
 +Recovery rule: sort chapters, merge overlaps, and fill every split gap
 +with an explicit gap segment so the replay timeline is contiguous.
 +Attendance repair is append only: credits are returned as new
 +attendance_gap_credits rows capped at 90 seconds per gap, and the
 +attendance_ledger rows passed in are never mutated, so their SHA-256
 +hash is identical before and after stitching.
-+
+ 
 +Boundary rule: stitch is a pure function of its inputs. Chapter rows
 +and ledger rows are read, never written, so replaying the same stitch
 +returns the identical result. A malformed chapter (missing or non
 +numeric bounds, a negative start, an end before its start) raises
 +ValueError before any output is produced, leaving both inputs intact
 +for a corrected retry. Zero length chapters carry no media and are
-+skipped; adjacent chapters earn no credit.
-+"""
++skipped; adjacent chapters earn no credit. Chapter catalog and ledger
++book reports describe the same inputs for operator views."""
 +
 +import copy
  import hashlib
  import json
+ 
+ from .ledger_book import LedgerBook
+ from .timeline import ChapterCatalog, gap_report, span_report
  
 +CREDIT_CAP_S = 90
 +
  
  def ledger_hash(ledger):
      raw = json.dumps(ledger, sort_keys=True, separators=(",", ":")).encode()
-     return hashlib.sha256(raw).hexdigest()
+@@ -28,19 +42,58 @@ def describe_recording(lecture_id, chapters, ledger):
+             "ledger_digest": book.digest()}
  
  
 +def _validated_spans(chapters):
@@ -178,7 +214,7 @@ index 80da395..75f27ed 100644
 +
 +
  def stitch(lecture_id, chapters, ledger):
--    """Concatenate chapters as stored and patch attendance in place."""
+-    """Build the replay timeline and credit rows for one lecture."""
 +    before = ledger_hash(ledger)
 +    snapshot = copy.deepcopy(ledger)
 +    ordered = sorted(_validated_spans(chapters),
@@ -196,7 +232,9 @@ index 80da395..75f27ed 100644
      credits = []
 -    ordered = list(chapters)
 -    for idx, ch in enumerate(ordered):
--        timeline.append({"kind": "chapter", "start_s": ch["start_s"], "end_s": ch["end_s"]})
++    for idx, ch in enumerate(merged):
+         timeline.append({"kind": "chapter", "start_s": ch["start_s"],
+                          "end_s": ch["end_s"]})
 -        if idx + 1 < len(ordered):
 -            gap = ordered[idx + 1]["start_s"] - ch["end_s"]
 -            if gap > 0:
@@ -205,9 +243,6 @@ index 80da395..75f27ed 100644
 -                               "credit_s": gap})
 -    return {"lecture_id": lecture_id, "timeline": timeline, "gaps": [],
 -            "credits": credits, "ledger_hash": ledger_hash(ledger)}
-+    for idx, ch in enumerate(merged):
-+        timeline.append({"kind": "chapter", "start_s": ch["start_s"],
-+                         "end_s": ch["end_s"]})
 +        if idx + 1 < len(merged):
 +            gap_start = ch["end_s"]
 +            gap_end = merged[idx + 1]["start_s"]

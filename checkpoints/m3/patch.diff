@@ -1,11 +1,14 @@
 diff --git a/environment/app/heartbeat_ingestor.py b/environment/app/heartbeat_ingestor.py
-index 7272df9..a7e45d4 100644
+index 6a67434..7d8b681 100644
 --- a/environment/app/heartbeat_ingestor.py
 +++ b/environment/app/heartbeat_ingestor.py
-@@ -1,25 +1,99 @@
--"""Attendance heartbeat ingestion (post failover baseline)."""
-+"""Attendance heartbeat ingestion (recovered).
+@@ -1,32 +1,74 @@
+ """Attendance heartbeat ingestion.
  
+-Clients stream heartbeat rows keyed by session, student, and
+-interval. The ingestor stores arriving rows, keeps an index of keys
+-seen so far, mirrors rows into the attendance store for rollups, and
+-records field shape telemetry for each batch it processes."""
 +Recovery rule: validate first, dedup second, store last. Corrupt packets
 +(negative or oversized duration, missing or empty identity fields, a
 +bad interval index, a non numeric duration, a malformed row) go to the
@@ -18,23 +21,33 @@ index 7272df9..a7e45d4 100644
 +rows, dedup keys, and DLQ rows are all left exactly as they were, so
 +the caller can retry the whole batch. Retrying an already committed
 +batch is a no op: valid rows count as duplicates, and an already
-+quarantined corrupt row is not quarantined twice.
-+"""
++quarantined corrupt row is not quarantined twice. Committed rows are
++mirrored into the attendance store and quarantine store for rollups."""
 +
 +import json
 +import threading
-+
+ 
+ from .attendance_store import AttendanceStore
++from .dlq_store import QuarantineStore
+ from .metrics import MetricsRegistry
+ from .validation import heartbeat_shape
+ 
 +MAX_DURATION_S = 3600
 +REQUIRED_FIELDS = ("session_id", "student_id", "interval_idx", "duration_s")
  
 -class HeartbeatIngestor:
--    """Store every packet that arrives, duplicates and corrupt alike."""
+-    """Store heartbeat rows and report batch counters."""
  
 +class HeartbeatIngestor:
      def __init__(self):
          self.stored = []
          self.keys = set()
-+        self.dlq = []
+         self.dlq = []
+         self.store = AttendanceStore()
++        self.quarantine = QuarantineStore()
+         self.metrics = MetricsRegistry()
+         self.shape_issue_counts = {}
+         self.batches_seen = 0
 +        self._dlq_keys = set()
 +        self._lock = threading.Lock()
 +
@@ -58,7 +71,12 @@ index 7272df9..a7e45d4 100644
 +        if duration > MAX_DURATION_S:
 +            return "duration_too_large"
 +        return None
-+
+ 
+-    def _note_shape(self, event):
+-        for code in heartbeat_shape(event):
+-            self.shape_issue_counts[code] = \
+-                self.shape_issue_counts.get(code, 0) + 1
+-            self.metrics.increment("ingest.shape." + code)
 +    @staticmethod
 +    def _dlq_key(ev, reason):
 +        try:
@@ -68,30 +86,57 @@ index 7272df9..a7e45d4 100644
 +            raw = repr(ev)
 +        return (reason, raw)
  
+     def stats(self):
+         return {"stored_total": len(self.stored),
+@@ -35,33 +77,50 @@ class HeartbeatIngestor:
+                 "shape_issue_counts": {
+                     code: self.shape_issue_counts[code]
+                     for code in sorted(self.shape_issue_counts)},
+-                "store": self.store.snapshot()}
++                "store": self.store.snapshot(),
++                "quarantine": self.quarantine.snapshot()}
+ 
      def ingest(self, events):
+-        self.batches_seen += 1
 -        accepted = 0
 -        duplicates = 0
 -        corrupt = 0
 -        for ev in events:
--            key = (ev.get("session_id"), ev.get("student_id"), ev.get("interval_idx"))
+-            self._note_shape(ev)
+-            if not isinstance(ev, dict):
+-                corrupt += 1
+-                self.stored.append({"raw": repr(ev)})
+-                accepted += 1
+-                continue
+-            key = (ev.get("session_id"), ev.get("student_id"),
+-                   ev.get("interval_idx"))
 -            if key in self.keys:
 -                duplicates += 1
--            if not isinstance(ev.get("duration_s"), (int, float)) or ev["duration_s"] < 0:
+-            duration = ev.get("duration_s")
+-            if not isinstance(duration, (int, float)) \
+-                    or isinstance(duration, bool) or duration < 0:
 -                corrupt += 1
 -            self.keys.add(key)
 -            self.stored.append(dict(ev))
+-            self.store.add_row(ev)
 -            accepted += 1
+-        self.metrics.increment("ingest.rows", accepted)
 -        return {"accepted": accepted, "duplicates": duplicates, "dlq": [],
--                "lag": duplicates + corrupt, "stored_total": len(self.stored)}
+-                "lag": duplicates + corrupt,
+-                "stored_total": len(self.stored)}
 +        # Materialize first: a stream that raises here commits nothing.
 +        batch = list(events)
 +        with self._lock:
++            self.batches_seen += 1
 +            staged_rows = []
 +            staged_keys = set()
 +            staged_dlq = []
 +            staged_dlq_keys = set()
 +            duplicates = 0
 +            for ev in batch:
++                for code in heartbeat_shape(ev):
++                    self.shape_issue_counts[code] = \
++                        self.shape_issue_counts.get(code, 0) + 1
 +                reason = self._corrupt_reason(ev)
 +                if reason is not None:
 +                    marker = self._dlq_key(ev, reason)
@@ -113,8 +158,11 @@ index 7272df9..a7e45d4 100644
 +            # Single commit point: nothing above mutated shared state.
 +            self.keys |= staged_keys
 +            self.stored.extend(staged_rows)
++            self.store.add_rows(staged_rows)
 +            self._dlq_keys |= staged_dlq_keys
 +            self.dlq.extend(staged_dlq)
++            self.quarantine.add_many(staged_dlq)
++            self.metrics.increment("ingest.rows", len(staged_rows))
 +            return {"accepted": len(staged_rows), "duplicates": duplicates,
 +                    "dlq": staged_dlq, "lag": 0,
 +                    "stored_total": len(self.stored),

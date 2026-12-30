@@ -1,4 +1,5 @@
 {
+  "checkpoint": "checkpoints/m3",
   "expected_state": {
     "duplicate_vote_status": 200,
     "end_to_end_recovered": false,
@@ -22,18 +23,43 @@
   },
   "milestone": "M3",
   "module_sha256": {
-    "__init__.py": "eca928a46d7656e7482249c8d99c72cdc9bea841d4898902cad38706ac6f55c8",
-    "heartbeat_ingestor.py": "aa0443998ac5dfa91be7bcb83bbae9b8deeb9aa58ca73c24b559edd77b8f24b9",
-    "quiz_poll_broker.py": "c63d9802ea562650b48d2def01e60376d99c2df2d9457d1cfe659f1727004e48",
-    "recording_stitcher.py": "3f1dc4b3539e1f6b123d64001ec98e5a112e8698e34835b55853c67255dbd7a7",
-    "room_router.py": "ece77c1d807aa5950b5de1b5429cb35e5ec8d963753528832cb90503cfb84271",
-    "service.py": "b783a3a9f0cead424626c5857a74b96c337da5670f15a1fcdaf0dc9a5f923564"
+    "__init__.py": "4ac67b26d8c8d7b7aad206dcc741d63b371e528a37e0309da0cbf9abd22f64e2",
+    "attendance_store.py": "3c9590e11aca2b7b697afd388be92973bf5a678e4a2775067d187d7b7ef5061c",
+    "audit_log.py": "5ce9484e6b5d5d980fce0aa3940d448e6918d99a4c22b1d89bfd55430f072126",
+    "cache_gateway.py": "c39cdf02455ba05ec4d84ee1a7ad45c3a63bb9366ba374b45b69c5d0a45ad33c",
+    "clock.py": "4527a7634874e16a45e072972187132222c89245b88c5fa0e1bf9b6a5199d554",
+    "concurrency.py": "d37cc529feb2eae9c3542bac401e2755da774e4a9604b0c125e579e80454dd81",
+    "config.py": "c6c3cbd18a985555132543b560e3ce41caa34cfe8d098d243ffad7101b25b7b5",
+    "db_gateway.py": "c21a013ff01da63dea88b6d2c86bba41c58e991d13ca14d89a8add8142d2faad",
+    "dlq_store.py": "443391142348f8bbe782e89075e57f42d981bf1c9a1590c8f02c919ce879896b",
+    "errors.py": "4cd7d3f7cc342a6efb90047e60b0a5941c51016fa87875dd58be5a49a5f70009",
+    "health.py": "5417e83b0d56b92f150093c812ead597a90b8b2e32ea3f7d5ab87fd8a0d6b818",
+    "heartbeat_ingestor.py": "f31082985f60cc8b0ecc2a6f36a8121a0dd2fdf1d09bdd4b869a4b4c7c4c7574",
+    "http_api.py": "a3174a68dccc4c987ed5b3e691911b974e3066552baab8d9d715adc802290e2b",
+    "idempotency.py": "546c49cf3d390e731e3057a26d2a3c60348d5e07cfe1877fe05be4851f2a3068",
+    "ledger_book.py": "32ea4449b894b683cd019a4bb0876e8746a83ecbd32b82a7f9337da44f0d9af4",
+    "live_sync.py": "fb08a8e875b2334f05400de2fed520a8678d97aabb3369be549f39ce46e196ef",
+    "main.py": "3f1ef73e886f27d549da21c9295670bc8596b9354d96be09785456eba32e6572",
+    "metrics.py": "0b4f799bf1e61f82a320366d29b5f4945d4446c0727f3fe54effffc603d55499",
+    "poll_registry.py": "285b90213ef01cea591fc40accd76cbed56ce1102711aec51d482d7213924d34",
+    "quiz_poll_broker.py": "7c6fcd2034cb4fa2270c8c8ae41db098a75e850b9d61baec4870b4af3a8931e3",
+    "recording_stitcher.py": "02f981530f33321ffdb3be8f2849e05ac3dab475c229255983d0fa1e87e6c3ba",
+    "reporting.py": "21fba2d9f49768ad074a3664a5ee559e421fe3eeb62c7df160c8ad5620ddfc98",
+    "retry_policy.py": "24447b7fa853a514aa4b98ba5444cd1fd51cf275efa510404b2e2a617d3896fc",
+    "room_router.py": "c995b20054a389e8c194cef7c6a03ab464c413b5b07442b8283d3abae879c648",
+    "serialization.py": "ebac0750279d0a011c7d3b7a569c7934e29c15171010e8b8170a81172deab93b",
+    "service.py": "4c622b2c347de5fa03b31c5eaf1b39b084005f82480373b41568bb5feac23854",
+    "session_directory.py": "916bdabbbc97ed76d396749919e486127cd926b935215d24aeb006ddfddabbab",
+    "shard_registry.py": "fdc4ee47bbdcc0f459bb2050a22ebf2a0e359a1bb03dc91fd40d06cba07c7160",
+    "timeline.py": "0f30a038cd243a9ef1e7c8228aff54d0489a12fd75b983a1c944ebf339d636d5",
+    "validation.py": "5ef74073ccc7b293155e58721d0f888c9b292160877bc80e57de5262fe14bd73"
   },
   "patch_file": "checkpoints/m3/patch.diff",
-  "patch_sha256": "1d2f0ffd0e5f275d1128bcafffb59e45db3786a8300dd386e4994dd34082d699",
+  "patch_sha256": "c058ecbdf61a0e7ba7d7105939e808c23f19bf86382f6f2cafeef580ac134294",
   "patched_files": [
     "environment/app/heartbeat_ingestor.py"
   ],
   "probe": "audit/milestone_probe.py",
-  "title": "Heartbeat DLQ and dedup to lag zero"
+  "title": "Heartbeat DLQ and dedup to lag zero",
+  "verify": "checkpoints/m3/verify.sh"
 }

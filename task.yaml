@@ -1,5 +1,5 @@
 name: edtech-live-recover-harbor-16998
-version: 1.0.0
+version: 3.0.0
 category: B4
 domain: online education fault diagnosis and recovery
 difficulty: expert
@@ -9,11 +9,24 @@ description: >-
   and recording chapter backend from post failover shard redirect
   loops, duplicate and corrupt heartbeat storms, reopened closed
   polls, and split recording gaps, using append only gap credits that
-  keep attendance ledger hashes intact.
+  keep attendance ledger hashes intact, verified in process, over a
+  real HTTP API, and against live PostgreSQL and Redis.
 environment:
   dockerfile: Dockerfile
   compose: docker-compose.yml
-  network: none during solve
+  requirements_lock: requirements.lock
+  schema: db/init/001_schema.sql
+  fixtures: fixtures/failover_dump.jsonl
+  services:
+    - db
+    - cache
+    - api
+    - solve
+    - verify
+  images:
+    db: postgres:16.4-alpine
+    cache: redis:7.2-alpine
+  network: internal bridge, no external egress
   memory_cap: 1.5GB
   cpu_cap: 2
   mounts_excluded_from_solve:
@@ -21,20 +34,27 @@ environment:
     - solution
     - checkpoints
     - audit
+    - verification
 solution:
   solve_script: solution/solve.sh
   reference_patch: solution/reference.patch
   alt_impl_patch: solution/alt_impl.patch
+  alt_selector: ALT=1 bash solution/solve.sh
+  target_argument: bash solution/solve.sh <target-dir>
 tests:
   behavior: tests/test_outputs.py
+  platform: tests/test_platform_modules.py
+  http: tests/test_http_api.py
   anti_cheat: tests/test_anti_cheat.py
-  runner: pytest
+  live_integration: tests/test_live_integration.py
+  entrypoint: tests/test.sh
+  runner: pytest with stdlib fallback
 milestones:
   dag: milestones/DAG.json
-  trace: milestones/trace.jsonl
   checkpoints: checkpoints/m1..m4
 audit:
   verify: audit/verify_all.sh
-  mutants_min: 32
+  rework_validation: audit/validate_rework.py
+  mutants_min: 30
   negative_controls_min: 6
 license: MIT

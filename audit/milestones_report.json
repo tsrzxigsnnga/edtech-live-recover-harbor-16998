@@ -1,17 +1,10 @@
 {
-  "dag_acyclic": true,
+  "all_match": true,
+  "elapsed_s": 1.504,
   "milestones": [
-    "M1",
-    "M2",
-    "M3",
-    "M4"
-  ],
-  "checkpoint_replay": [
     {
+      "checkpoint": "checkpoints/m1",
       "milestone": "M1",
-      "patch_file": null,
-      "patch_sha256": null,
-      "modules_checked": 6,
       "state": {
         "duplicate_vote_status": 200,
         "end_to_end_recovered": false,
@@ -33,14 +26,11 @@
         "rooms_joined": 30,
         "timelines_contiguous": false
       },
-      "replay": "pass",
-      "duration_ms": 84.5
+      "state_match": true
     },
     {
+      "checkpoint": "checkpoints/m2",
       "milestone": "M2",
-      "patch_file": "checkpoints/m2/patch.diff",
-      "patch_sha256": "311f8402f825de26a23a0a7318677b4d768a06f06418e1740fd8bca0d6eba12c",
-      "modules_checked": 6,
       "state": {
         "duplicate_vote_status": 200,
         "end_to_end_recovered": false,
@@ -62,14 +52,11 @@
         "rooms_joined": 60,
         "timelines_contiguous": false
       },
-      "replay": "pass",
-      "duration_ms": 93.9
+      "state_match": true
     },
     {
+      "checkpoint": "checkpoints/m3",
       "milestone": "M3",
-      "patch_file": "checkpoints/m3/patch.diff",
-      "patch_sha256": "1d2f0ffd0e5f275d1128bcafffb59e45db3786a8300dd386e4994dd34082d699",
-      "modules_checked": 6,
       "state": {
         "duplicate_vote_status": 200,
         "end_to_end_recovered": false,
@@ -91,14 +78,11 @@
         "rooms_joined": 60,
         "timelines_contiguous": false
       },
-      "replay": "pass",
-      "duration_ms": 101.4
+      "state_match": true
     },
     {
+      "checkpoint": "checkpoints/m4",
       "milestone": "M4",
-      "patch_file": "checkpoints/m4/patch.diff",
-      "patch_sha256": "9399e0f2062b1e736efd0d00bada1ec65c80029765653e20cf142e6cd0c48907",
-      "modules_checked": 6,
       "state": {
         "duplicate_vote_status": 409,
         "end_to_end_recovered": true,
@@ -120,11 +104,7 @@
         "rooms_joined": 60,
         "timelines_contiguous": true
       },
-      "replay": "pass",
-      "duration_ms": 112.4
+      "state_match": true
     }
-  ],
-  "trace_entries": 4,
-  "trace_monotonic": true,
-  "replay_mode": "stepwise patch plus behavior probe per step"
+  ]
 }

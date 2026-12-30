@@ -3,10 +3,10 @@
 Monotonic poll lock plus stitch and gap credits.
 
 Replay: start from the shipped baseline, apply the
-checkpoint patches for M2 up to this milestone in order,
-then run python3 audit/milestone_probe.py. The measured
-state must equal expected_state in checkpoint.json and
-every module hash must match module_sha256.
+checkpoint patches for M2 up to this milestone in
+order, then run checkpoints/m4/verify.sh.
+The measured probe state must equal state.json and
+every module hash must match checkpoint.json.
 
 Patch files in this step: environment/app/quiz_poll_broker.py, environment/app/recording_stitcher.py
 

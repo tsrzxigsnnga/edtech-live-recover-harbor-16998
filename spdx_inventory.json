@@ -1,0 +1,90 @@
+{
+  "dependencies": [
+    {
+      "name": "pg8000",
+      "version": "1.31.2",
+      "license": "BSD-3-Clause",
+      "kind": "direct database driver"
+    },
+    {
+      "name": "redis",
+      "version": "5.2.1",
+      "license": "MIT",
+      "kind": "direct cache driver"
+    },
+    {
+      "name": "python-dateutil",
+      "version": "4.0.0",
+      "license": "BSD-3-Clause",
+      "kind": "pg8000 transitive"
+    },
+    {
+      "name": "scramp",
+      "version": "1.5.0",
+      "license": "MIT-0",
+      "kind": "pg8000 transitive"
+    },
+    {
+      "name": "asn1crypto",
+      "version": "1.5.1",
+      "license": "MIT",
+      "kind": "scramp transitive"
+    },
+    {
+      "name": "tzdata",
+      "version": "2026.6",
+      "license": "Apache-2.0",
+      "kind": "python-dateutil transitive"
+    },
+    {
+      "name": "pytest",
+      "version": "8.3.4",
+      "license": "MIT",
+      "kind": "test runner"
+    },
+    {
+      "name": "iniconfig",
+      "version": "2.3.1",
+      "license": "MIT",
+      "kind": "pytest transitive"
+    },
+    {
+      "name": "packaging",
+      "version": "26.4",
+      "license": "Apache-2.0 OR BSD-2-Clause",
+      "kind": "pytest transitive"
+    },
+    {
+      "name": "pluggy",
+      "version": "1.7.0",
+      "license": "MIT",
+      "kind": "pytest transitive"
+    },
+    {
+      "name": "pyyaml",
+      "version": "6.0.2",
+      "license": "MIT",
+      "kind": "config parsing"
+    },
+    {
+      "name": "python",
+      "version": "3.12",
+      "license": "PSF-2.0",
+      "kind": "runtime image"
+    },
+    {
+      "name": "postgres",
+      "version": "16.4",
+      "license": "PostgreSQL",
+      "kind": "database image"
+    },
+    {
+      "name": "redis-server",
+      "version": "7.2",
+      "license": "BSD-3-Clause",
+      "kind": "cache image"
+    }
+  ],
+  "copyleft_count": 0,
+  "note": "All declared dependencies are permissive. Direct drivers are pg8000 (BSD-3-Clause) and redis (MIT), locked in requirements.lock with their transitive dependencies. Zero GPL, AGPL, or LGPL dependency is declared."
+}

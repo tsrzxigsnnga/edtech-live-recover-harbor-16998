@@ -1,17 +1,21 @@
 {
-  "checks": {
-    "repro": true,
-    "nop_fails": true,
-    "reference_passes": true,
-    "alt_impl_passes": true,
-    "negative_controls": true,
-    "mutants": true,
-    "milestones": true,
-    "compliance": true,
-    "perf_bench": true,
-    "model_trial": true,
-    "sha256sums": true
-  },
   "all_pass": true,
-  "finished_at": "2026-12-28T18:13:08.187158+00:00"
+  "checks": {
+    "alt_passes": true,
+    "call_graph": true,
+    "compliance": true,
+    "milestones": true,
+    "mutants": true,
+    "negative_controls": true,
+    "nop_baseline_fails": true,
+    "oracle_passes": true,
+    "patch_checks": true,
+    "perf": true,
+    "repro_hashes": true
+  },
+  "elapsed_s": 145.972,
+  "generated_at": "2026-12-30T17:50:04.056292+00:00",
+  "live_compose": "not run by offline harness; compose verify service runs live integration",
+  "patch_similarity": 0.1234,
+  "version": "3.0.0"
 }
