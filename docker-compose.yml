@@ -44,6 +44,8 @@ services:
       REDIS_PORT: "6379"
       API_HOST: 0.0.0.0
       API_PORT: "8080"
+    volumes:
+      - ./environment:/task/environment:ro
     networks:
       - internal_net
     depends_on:
