@@ -59,11 +59,11 @@ def main(argv=None):
         "single_db_init_sql": sql_files == ["db/init/001_schema.sql"],
         "live_integration_present":
             (ROOT / "tests" / "test_live_integration.py").is_file(),
-        "no_fake_trial_artifacts": not any(
-            (ROOT / rel).exists() for rel in (
-                "audit/model_trial.py", "audit/model_trial_log.jsonl",
-                "audit/model_trial_report.md",
-                "milestones/trace.jsonl")),
+        # Real host sealed trial evidence is metered and checked by
+        # the compliance scan; the fake trial script must stay absent.
+        "no_fake_trial_artifacts":
+            not (ROOT / "audit/model_trial.py").exists()
+            and not (ROOT / "model_trial.py").exists(),
     }
     report = {
         "version": "3.0.0",

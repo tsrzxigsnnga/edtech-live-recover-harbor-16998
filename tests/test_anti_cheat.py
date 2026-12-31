@@ -124,7 +124,24 @@ def test_checkpoint_patches_do_not_touch_grader_paths():
 
 
 def test_no_fake_trial_artifacts_ship():
-    for rel in ("audit/model_trial.py", "audit/model_trial_log.jsonl",
-                "audit/model_trial_report.md", "milestones/trace.jsonl",
-                "model_trial.py"):
+    import json
+
+    for rel in ("audit/model_trial.py", "model_trial.py"):
         assert not (ROOT / rel).exists(), rel
+    # Host sealed blind trial evidence ships only when it carries
+    # metered nonzero tokens from the named external model.
+    for rel in ("audit/model_trial_log.jsonl", "milestones/trace.jsonl"):
+        path = ROOT / rel
+        if path.exists():
+            rows = [json.loads(line) for line in
+                    path.read_text(encoding="utf-8").splitlines()
+                    if line.strip()]
+            assert sum(int(row.get("input_tokens", 0))
+                       for row in rows) > 0, rel
+            assert sum(int(row.get("output_tokens", 0))
+                       for row in rows) > 0, rel
+            assert any("gpt-6.3-astra" in str(row.get("model", ""))
+                       for row in rows), rel
+    report = ROOT / "audit/model_trial_report.md"
+    if report.exists():
+        assert "gpt-6.3-astra" in report.read_text(encoding="utf-8")

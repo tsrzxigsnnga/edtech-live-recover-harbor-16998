@@ -1,0 +1,237 @@
+diff --git a/environment/app/quiz_poll_broker.py b/environment/app/quiz_poll_broker.py
+index 2ac1993..bf4da52 100644
+--- a/environment/app/quiz_poll_broker.py
++++ b/environment/app/quiz_poll_broker.py
+@@ -1,9 +1,6 @@
+-"""Live quiz poll broker.
++"""Live quiz poll broker with synchronized, monotonic poll state."""
+ 
+-Instructors open a poll with a fixed option set, students cast one
+-ballot each during the lecture, and the broker tallies ballots per
+-option. Poll metadata is mirrored into the catalog for turnout
+-reporting, and every transition is counted in the metrics registry."""
++from threading import RLock
+ 
+ from .metrics import MetricsRegistry
+ from .poll_registry import PollCatalog
+@@ -16,50 +13,90 @@ class PollBroker:
+         self.polls = {}
+         self.catalog = PollCatalog()
+         self.metrics = MetricsRegistry()
++        self._lock = RLock()
++        self._ballots = {}
+ 
+     def snapshot(self):
+-        return {"polls": sorted(self.polls),
+-                "catalog": self.catalog.snapshot(),
+-                "metrics": self.metrics.snapshot()["counters"]}
++        with self._lock:
++            return {"polls": sorted(self.polls),
++                    "catalog": self.catalog.snapshot(),
++                    "metrics": self.metrics.snapshot()["counters"]}
+ 
+     def turnout_report(self, poll_id, enrolled=None):
+-        tally = self.tally(poll_id)
+-        return self.catalog.turnout(poll_id, tally["voters"], enrolled)
++        with self._lock:
++            tally = self.tally(poll_id)
++            return self.catalog.turnout(poll_id, tally["voters"], enrolled)
+ 
+     def create_poll(self, poll_id, options):
+-        self.polls[poll_id] = {"options": list(options), "state": "OPEN",
+-                               "votes": []}
+-        self.catalog.register(poll_id, options)
+-        self.metrics.increment("poll.created")
+-        return {"status": 201, "poll_id": poll_id, "state": "OPEN"}
++        if (not isinstance(poll_id, str) or not poll_id.strip()
++                or isinstance(options, (str, bytes, dict))):
++            return {"status": 400, "poll_id": poll_id}
++        try:
++            choices = list(options)
++        except TypeError:
++            return {"status": 400, "poll_id": poll_id}
++        if (len(choices) < 2
++                or any(not isinstance(opt, str) or not opt.strip()
++                       for opt in choices)
++                or len(set(choices)) != len(choices)):
++            return {"status": 400, "poll_id": poll_id}
++        with self._lock:
++            existing = self.polls.get(poll_id)
++            if existing is not None:
++                status = 200 if existing["options"] == choices else 409
++                return {"status": status, "poll_id": poll_id,
++                        "state": existing["state"]}
++            self.catalog.register(poll_id, list(choices))
++            self.polls[poll_id] = {"options": choices, "state": "OPEN",
++                                   "votes": []}
++            self._ballots[poll_id] = {}
++            self.metrics.increment("poll.created")
++            return {"status": 201, "poll_id": poll_id, "state": "OPEN"}
+ 
+     def vote(self, poll_id, student_id, choice):
+-        poll = self.polls.get(poll_id)
+-        if poll is None:
+-            self.metrics.increment("poll.vote.unknown_poll")
+-            return {"status": 404, "poll_id": poll_id}
+-        poll["votes"].append((student_id, choice))
+-        self.catalog.note_ballot(poll_id)
+-        self.metrics.increment("poll.vote.accepted")
+-        return {"status": 200, "poll_id": poll_id, "choice": choice}
++        with self._lock:
++            poll = self.polls.get(poll_id)
++            if poll is None:
++                return {"status": 404, "poll_id": poll_id}
++            if poll["state"] != "OPEN":
++                return {"status": 409, "poll_id": poll_id,
++                        "state": poll["state"]}
++            if (not isinstance(student_id, str) or not student_id.strip()
++                    or choice not in poll["options"]):
++                return {"status": 400, "poll_id": poll_id}
++            ballots = self._ballots[poll_id]
++            if student_id in ballots:
++                return {"status": 409, "poll_id": poll_id,
++                        "choice": ballots[student_id]}
++            self.catalog.note_ballot(poll_id)
++            ballots[student_id] = choice
++            poll["votes"].append((student_id, choice))
++            self.metrics.increment("poll.vote.accepted")
++            return {"status": 200, "poll_id": poll_id, "choice": choice}
+ 
+     def close_poll(self, poll_id):
+-        poll = self.polls[poll_id]
+-        poll["state"] = "CLOSED"
+-        self.metrics.increment("poll.closed")
+-        return {"status": 200, "poll_id": poll_id, "state": "CLOSED"}
++        with self._lock:
++            poll = self.polls.get(poll_id)
++            if poll is None:
++                return {"status": 404, "poll_id": poll_id}
++            if poll["state"] == "OPEN":
++                poll["state"] = "CLOSED"
++                self.metrics.increment("poll.closed")
++            return {"status": 200, "poll_id": poll_id, "state": "CLOSED"}
+ 
+     def reopen_poll(self, poll_id):
+-        poll = self.polls[poll_id]
+-        poll["state"] = "OPEN"
+-        self.metrics.increment("poll.reopened")
+-        return {"status": 200, "poll_id": poll_id, "state": "OPEN"}
++        with self._lock:
++            poll = self.polls.get(poll_id)
++            if poll is None:
++                return {"status": 404, "poll_id": poll_id}
++            return {"status": 409, "poll_id": poll_id,
++                    "state": poll["state"]}
+ 
+     def tally(self, poll_id):
+-        poll = self.polls[poll_id]
+-        counts = {opt: 0 for opt in poll["options"]}
+-        for _student, choice in poll["votes"]:
+-            if choice in counts:
++        with self._lock:
++            poll = self.polls[poll_id]
++            counts = {opt: 0 for opt in poll["options"]}
++            for _student, choice in poll["votes"]:
+                 counts[choice] += 1
+-        return {"state": poll["state"], "counts": counts,
+-                "voters": len(poll["votes"])}
++            return {"state": poll["state"], "counts": counts,
++                    "voters": len(poll["votes"])}
+diff --git a/environment/app/recording_stitcher.py b/environment/app/recording_stitcher.py
+index 1d2ace3..4618a81 100644
+--- a/environment/app/recording_stitcher.py
++++ b/environment/app/recording_stitcher.py
+@@ -1,15 +1,11 @@
+-"""Recording chapter stitching and attendance repair credits.
+-
+-A lecture recording arrives as chapter spans. The stitcher builds a
+-replay timeline from the chapters as stored, derives a repair credit
+-for each distance between consecutive chapters, and records credit
+-rows alongside the attendance ledger for the lecture."""
++"""Recording chapter stitching and append-only attendance repair credits."""
+ 
+ import hashlib
+ import json
++import math
+ 
+ from .ledger_book import LedgerBook
+-from .timeline import ChapterCatalog, gap_report, span_report
++from .timeline import ChapterCatalog, gap_report, ordered_chapters, span_report
+ 
+ 
+ def ledger_hash(ledger):
+@@ -28,19 +24,62 @@ def describe_recording(lecture_id, chapters, ledger):
+             "ledger_digest": book.digest()}
+ 
+ 
++def _valid_timestamp(value):
++    if isinstance(value, bool):
++        return False
++    if isinstance(value, int):
++        return value >= 0
++    return isinstance(value, float) and math.isfinite(value) and value >= 0
++
++
+ def stitch(lecture_id, chapters, ledger):
+-    """Build the replay timeline and credit rows for one lecture."""
++    """Build a contiguous replay without modifying chapters or ledger rows."""
++    if isinstance(chapters, (str, bytes, dict)):
++        raise ValueError("chapters must be a sequence of chapter records")
++    try:
++        source = list(chapters)
++    except TypeError as exc:
++        raise ValueError("chapters must be iterable") from exc
++
++    for idx, chapter in enumerate(source):
++        if not isinstance(chapter, dict):
++            raise ValueError(f"invalid chapter at index {idx}")
++        start = chapter.get("start_s")
++        end = chapter.get("end_s")
++        if (not _valid_timestamp(start) or not _valid_timestamp(end)
++                or end <= start):
++            raise ValueError(f"invalid chapter span at index {idx}")
++
++    ordered = ordered_chapters(source)
+     timeline = []
++    gaps = []
+     credits = []
+-    ordered = list(chapters)
+-    for idx, ch in enumerate(ordered):
+-        timeline.append({"kind": "chapter", "start_s": ch["start_s"],
+-                         "end_s": ch["end_s"]})
+-        if idx + 1 < len(ordered):
+-            gap = ordered[idx + 1]["start_s"] - ch["end_s"]
+-            if gap > 0:
+-                credits.append({"lecture_id": lecture_id, "credit_s": gap})
+-                ledger.append({"lecture_id": lecture_id, "kind": "gap_patch",
+-                               "credit_s": gap})
+-    return {"lecture_id": lecture_id, "timeline": timeline, "gaps": [],
++    previous_end = None
++
++    for chapter in ordered:
++        start = chapter["start_s"]
++        end = chapter["end_s"]
++        if previous_end is not None:
++            if start > previous_end:
++                duration = start - previous_end
++                gap = {"gap_start_s": previous_end,
++                       "gap_end_s": start,
++                       "gap_s": duration}
++                gaps.append(gap)
++                timeline.append({"kind": "gap", "start_s": previous_end,
++                                 "end_s": start})
++                credits.append({"lecture_id": lecture_id,
++                                "gap_start_s": previous_end,
++                                "gap_end_s": start,
++                                "credit_s": min(duration, 90)})
++            elif start < previous_end:
++                # Replay overlapping media only once.
++                if end <= previous_end:
++                    continue
++                start = previous_end
++        timeline.append({"kind": "chapter", "start_s": start,
++                         "end_s": end})
++        previous_end = end
++
++    return {"lecture_id": lecture_id, "timeline": timeline, "gaps": gaps,
+             "credits": credits, "ledger_hash": ledger_hash(ledger)}

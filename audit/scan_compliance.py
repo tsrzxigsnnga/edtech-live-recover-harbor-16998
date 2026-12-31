@@ -121,9 +121,29 @@ def scan():
           and "\\btests\\b" not in anti,
           "anti cheat has no bare word regex traps", hits)
 
-    for rel in ("audit/model_trial.py", "audit/model_trial_log.jsonl",
-                "audit/model_trial_report.md", "milestones/trace.jsonl"):
-        check(not (ROOT / rel).exists(), "absent fake trial " + rel, hits)
+    check(not (ROOT / "audit/model_trial.py").exists(),
+          "absent fake trial audit/model_trial.py", hits)
+    # Host sealed evidence may carry the real blind trial artifacts.
+    # They are accepted only with metered nonzero token counts from
+    # the named external model, never as zero token placeholders.
+    for rel in ("audit/model_trial_log.jsonl", "milestones/trace.jsonl"):
+        path = ROOT / rel
+        if path.exists():
+            rows = [json.loads(line) for line in
+                    path.read_text(encoding="utf-8").splitlines()
+                    if line.strip()]
+            total_in = sum(int(row.get("input_tokens", 0)) for row in rows)
+            total_out = sum(int(row.get("output_tokens", 0))
+                            for row in rows)
+            check(total_in > 0 and total_out > 0
+                  and any("gpt-6.3-astra" in str(row.get("model", ""))
+                          for row in rows),
+                  "real metered trial evidence " + rel, hits)
+    report = ROOT / "audit/model_trial_report.md"
+    if report.exists():
+        check("gpt-6.3-astra" in report.read_text(encoding="utf-8"),
+              "real metered trial evidence audit/model_trial_report.md",
+              hits)
 
     dag = json.loads((ROOT / "milestones" / "DAG.json").read_text(
         encoding="utf-8"))

@@ -1,0 +1,86 @@
+# Live Docker Verification Proof (#16998 V3.0.0)
+
+- Static AST Reachability: {'pkg': 'app', 'entries': ['main', 'service'], 'total_modules': 29, 'reachable_count': 29, 'orphans': []}
+- Exact Duplicate Code/SQL Files: 0
+- Compose Services: ['db', 'cache', 'api', 'solve', 'verify'] (valid=True, drivers_match=True)
+- Patch Divergence (`reference.patch` vs `alt_impl.patch`): SequenceMatcher = 0.07
+- Solve Container Isolation: True
+
+## NOP (Untouched Starter)
+- runner: live_docker_compose
+- verify_rc: 1
+- tail:
+8nop-db-1 Healthy 
+ Container v3live16998nop-db-1 Waiting 
+ Container v3live16998nop-cache-1 Waiting 
+ Container v3live16998nop-api-1 Waiting 
+ Container v3live16998nop-db-1 Healthy 
+ Container v3live16998nop-cache-1 Healthy 
+ Container v3live16998nop-api-1 Healthy 
+ Container v3live16998nop-verify-run-36bf09471814 Creating 
+ Container v3live16998nop-verify-run-36bf09471814 Created
+--- STDOUT ---
+ts/test_outputs.py::test_concurrent_heartbeat_batches_store_each_key_once
+FAILED tests/test_outputs.py::test_heartbeat_stream_failure_rolls_back_then_retry_commits
+FAILED tests/test_outputs.py::test_heartbeat_validation_reason_matrix - asser...
+FAILED tests/test_outputs.py::test_heartbeat_totals_are_order_independent - a...
+FAILED tests/test_outputs.py::test_concurrent_poll_votes_and_same_student_race
+FAILED tests/test_outputs.py::test_concurrent_close_race_keeps_tally_consistent
+FAILED tests/test_outputs.py::test_poll_retry_and_rejected_create_rollback - ...
+FAILED tests/test_outputs.py::test_stitch_gap_boundaries_and_adjacent_chapters
+FAILED tests/test_outputs.py::test_stitch_invalid_chapter_rolls_back_inputs
+FAILED tests/test_outputs.py::test_stitch_replay_is_idempotent_and_inputs_immutable
+FAILED tests/test_outputs.py::test_end_to_end_all_shards_down_never_500 - ass...
+FAILED tests/test_outputs.py::test_end_to_end_reversed_rooms_and_concurrent_recovery
+35 failed, 33 passed in 9.36s
+
+## Oracle Reference Solution
+- runner: live_docker_compose
+- verify_rc: 0
+- live_pg_proof:
+17
+4369
+- live_redis_proof:
+10
+total_commands_processed:253
+keyspace_hits:9
+keyspace_misses:0
+- tail:
+ v3live16998oracle-db-1 Running 
+ Container v3live16998oracle-db-1 Waiting 
+ Container v3live16998oracle-cache-1 Waiting 
+ Container v3live16998oracle-cache-1 Healthy 
+ Container v3live16998oracle-db-1 Healthy 
+ Container v3live16998oracle-db-1 Waiting 
+ Container v3live16998oracle-cache-1 Waiting 
+ Container v3live16998oracle-api-1 Waiting 
+ Container v3live16998oracle-cache-1 Healthy 
+ Container v3live16998oracle-db-1 Healthy 
+ Container v3live16998oracle-api-1 Healthy 
+ Container v3live16998oracle-verify-run-1439c9c2ecf8 Creating 
+ Container v3live16998oracle-verify-run-1439c9c2ecf8 Created
+--- STDOUT ---
+....................................................................     [100%]
+68 passed in 11.65s
+
+## Alternative Independent Solution
+- runner: live_docker_compose
+- verify_rc: 0
+- tail:
+ive16998alt-db-1 Running 
+ Container v3live16998alt-cache-1 Running 
+ Container v3live16998alt-db-1 Waiting 
+ Container v3live16998alt-cache-1 Waiting 
+ Container v3live16998alt-db-1 Healthy 
+ Container v3live16998alt-cache-1 Healthy 
+ Container v3live16998alt-db-1 Waiting 
+ Container v3live16998alt-cache-1 Waiting 
+ Container v3live16998alt-api-1 Waiting 
+ Container v3live16998alt-db-1 Healthy 
+ Container v3live16998alt-cache-1 Healthy 
+ Container v3live16998alt-api-1 Healthy 
+ Container v3live16998alt-verify-run-47b8760af640 Creating 
+ Container v3live16998alt-verify-run-47b8760af640 Created
+--- STDOUT ---
+....................................................................     [100%]
+68 passed in 11.97s
