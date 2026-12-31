@@ -19,7 +19,7 @@
   "checks_total": 13,
   "compliance_violations": [],
   "duplicate_files": [],
-  "duplicate_line_rate": 0.1576,
+  "duplicate_line_rate": 0.1581,
   "orphan_modules": [],
   "patch_apply_check_exits": {
     "alt_impl.patch": 0,
@@ -30,7 +30,7 @@
   "sql_files": [
     "db/init/001_schema.sql"
   ],
-  "src_bytes": 117227,
+  "src_bytes": 117716,
   "src_files": 30,
   "unexecuted_modules": [],
   "version": "3.0.0"

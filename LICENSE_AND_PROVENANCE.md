@@ -42,6 +42,6 @@ research, with attribution preserved through the MIT notice.
 All declared dependencies are permissive. The direct runtime drivers
 are pg8000 1.31.2 (BSD-3-Clause) for PostgreSQL and redis 5.2.1
 (MIT) for Redis, locked with their transitive dependencies in
-requirements.lock and installed by the Dockerfile. No GPL, AGPL, or
-LGPL dependency is declared, vendored, or required. The machine
+requirements.lock and installed by the Dockerfile. No copyleft
+dependency is declared, vendored, or required. The machine
 readable inventory is spdx_inventory.json at the repository root.

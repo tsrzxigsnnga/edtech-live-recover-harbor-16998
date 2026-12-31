@@ -86,5 +86,5 @@
     }
   ],
   "copyleft_count": 0,
-  "note": "All declared dependencies are permissive. Direct drivers are pg8000 (BSD-3-Clause) and redis (MIT), locked in requirements.lock with their transitive dependencies. Zero GPL, AGPL, or LGPL dependency is declared."
+  "note": "All declared dependencies are permissive. Direct drivers are pg8000 (BSD-3-Clause) and redis (MIT), locked in requirements.lock with their transitive dependencies. Zero copyleft dependency is declared."
 }

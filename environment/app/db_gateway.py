@@ -31,11 +31,19 @@ def pg_config_from_env(env=None):
     }
 
 
-class PostgresGateway:
-    """Transactional writes and reads against the classroom schema."""
+_FROM_ENV = object()
 
-    def __init__(self, config=None):
-        self.config = pg_config_from_env() if config is None else config
+
+class PostgresGateway:
+    """Transactional writes and reads against the classroom schema.
+
+    No argument reads PGHOST from the environment. An explicit
+    config=None means unconfigured, even when PGHOST is present, so
+    offline probes stay offline inside a live deployment.
+    """
+
+    def __init__(self, config=_FROM_ENV):
+        self.config = pg_config_from_env() if config is _FROM_ENV else config
 
     @property
     def configured(self):

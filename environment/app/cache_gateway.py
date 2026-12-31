@@ -45,11 +45,20 @@ class _MemoryStore:
         return value
 
 
-class CacheGateway:
-    """String and set operations with explicit client lifecycle."""
+_FROM_ENV = object()
 
-    def __init__(self, config=None):
-        self.config = redis_config_from_env() if config is None else config
+
+class CacheGateway:
+    """String and set operations with explicit client lifecycle.
+
+    No argument reads REDIS_HOST from the environment. An explicit
+    config=None means unconfigured, even when REDIS_HOST is present,
+    so offline probes stay offline inside a live deployment.
+    """
+
+    def __init__(self, config=_FROM_ENV):
+        self.config = (redis_config_from_env()
+                       if config is _FROM_ENV else config)
         self.memory = _MemoryStore() if self.config is None else None
 
     @property
